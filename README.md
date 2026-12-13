@@ -2,9 +2,9 @@
 
 Give the ROG key above numpad **7** a job. One tap plays **FAH!** Assign your own sounds, shuffle a playlist or launch a Windows shortcut.
 
-[**Download for Windows x64**](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/latest/download/ROG-Key-Studio-win-x64.zip) · [Watch with sound](media/fah.mp4) · [Releases](https://github.com/parsamahdavi48/ROG-Key-Studio/releases)
+[**Download for Windows x64**](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/latest/download/ROG-Key-Studio-win-x64.zip) · [Watch with sound](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/tag/v1.0.0) · [Releases](https://github.com/parsamahdavi48/ROG-Key-Studio/releases)
 
-[![An illustrated hand reaches for 7 in a silent exam hall, hits the ROG key and triggers FAH. Click to watch with sound.](media/preview.gif)](media/fah.mp4)
+[![An illustrated hand reaches for 7 in a silent exam hall, hits the ROG key and triggers FAH. Click to watch with sound.](media/preview.gif)](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/tag/v1.0.0)
 
 ## Get started
 
