@@ -1,0 +1,15 @@
+*.exe
+*.pdb
+*.log
+*.lnk
+*.xml
+*.new
+*.wav
+!chime.wav
+Sounds/
+status.txt
+converter.txt
+backup*/
+.vs/
+bin/
+obj/
