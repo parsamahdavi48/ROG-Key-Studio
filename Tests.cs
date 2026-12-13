@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Collections.Generic;
 class Tests {
  static void Main(){
   var s=Settings.Load();
   var c=s.Keys[0].Single;
+  if(!s.Enabled || s.Keys[0].Mode!=1 || c.FileName!="fah.wav" || s.Keys[1].Mode!=0 || s.Keys[2].Mode!=0)throw new Exception("Incorrect first-run configuration");
   var wave=new Wave(c);
   if(!wave.Render(c,100).Skip(44).SequenceEqual(wave.data))throw new Exception("Default sound changed");
   var log=new List<int>();

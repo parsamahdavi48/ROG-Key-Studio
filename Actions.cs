@@ -28,7 +28,7 @@ public class Settings {
  public static Settings Load(){
   if(File.Exists(path))using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))return (Settings)xml.Deserialize(f);
   var s=new Settings();
-  s.Keys[0].Mode=1;s.Keys[0].Single=new Clip{FileName="chime.wav",Title="Two-note chime"};
+  s.Keys[0].Mode=1;s.Keys[0].Single=new Clip{FileName="fah.wav",Title="FAH!"};
   return s;
  }
  public void Save(){

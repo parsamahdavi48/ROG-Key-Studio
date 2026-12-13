@@ -5,7 +5,7 @@
 *.xml
 *.new
 *.wav
-!chime.wav
+!fah.wav
 Sounds/
 status.txt
 converter.txt

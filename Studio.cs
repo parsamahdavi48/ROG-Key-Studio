@@ -150,7 +150,7 @@ class Studio:Form {
   if(shuffle)list.Items.AddRange(key.Items.ToArray());else if(key.Single!=null)list.Items.Add(key.Single);
   B(body,shuffle?"+ Add files":"Choose file",435,31,149,34,Import);
   if(shuffle)B(body,"Remove",435,71,149,34,()=>{if(list.SelectedIndex>=0){key.Items.RemoveAt(list.SelectedIndex);Change();Draw();}});
-  else B(body,"Restore chime",435,71,149,34,()=>{key.Single=new Clip{Title="Two-note chime",FileName="chime.wav"};Change();Draw();});
+  else B(body,"Restore FAH",435,71,149,34,()=>{key.Single=new Clip{Title="FAH!",FileName="fah.wav"};Change();Draw();});
   if(list.Items.Count==0){L(body,"Add audio to start editing. You can select multiple files for Shuffle.",0,130,580,42,10,dim);return;}
   selected=Math.Min(list.Items.Count-1,Math.Max(0,selected));list.SelectedIndex=selected;
   list.SelectedIndexChanged+=(o,e)=>{if(list.SelectedIndex>=0 && !list.IsDisposed && list.SelectedIndex!=selected){selected=list.SelectedIndex;BeginInvoke(new Action(Draw));}};
