@@ -6,6 +6,8 @@ Give the ROG key above numpad **7** a job. One tap plays **FAH!** Assign your ow
 
 [![An illustrated hand reaches for 7 in a silent exam hall, hits the ROG key and triggers FAH. Click to watch with sound.](media/preview.gif)](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/tag/v1.0.0)
 
+The demo uses [Original fah](https://www.myinstants.com/en/instant/original-fah-91906/) from Myinstants. The Windows app ships with a synthesized version.
+
 ## Get started
 
 1. Extract the release ZIP on 64-bit Windows with .NET Framework 4.8.
