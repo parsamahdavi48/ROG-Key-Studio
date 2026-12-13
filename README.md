@@ -4,7 +4,7 @@ Give the ROG key above numpad **7** a job. One tap plays **FAH!** Assign your ow
 
 [**Download for Windows x64**](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/latest/download/ROG-Key-Studio-win-x64.zip) · [Watch with sound](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/tag/v1.0.0) · [Releases](https://github.com/parsamahdavi48/ROG-Key-Studio/releases)
 
-[![A hand presses the ROG key and triggers FAH. Click to watch with sound.](media/preview.gif)](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/tag/v1.0.0)
+[![A full ASUS keyboard comes into view. A hand presses the ROG key above the numpad and triggers FAH. Click to watch with sound.](media/preview.gif)](https://github.com/parsamahdavi48/ROG-Key-Studio/releases/tag/v1.0.0)
 
 The demo uses [Original fah](https://www.myinstants.com/en/instant/original-fah-91906/) from Myinstants. The Windows app ships with a synthesized version.
 
