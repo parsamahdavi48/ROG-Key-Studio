@@ -42,11 +42,41 @@ Open **Sample Pad** in the sidebar, choose a mode and click **Apply**. Press the
 | Instant toggle | Switch on each press, temporarily pausing the gesture actions. |
 | Toggle + gestures | Tap to switch. Double press and hold still use their assigned actions. The 300 ms wait applies when double press is enabled. |
 
-The starter set copies any single-sound gesture assignments to **7**, **8** and **9**, including their trims and volume. Each copy can be edited independently. Select a pad to choose a file, rename it, drag the waveform edges to trim or adjust the volume. You can also drop an audio file onto a key, drag between keys to swap assignments, or double-click a key to preview it. Empty or unavailable sounds play a short quiet beep. Each new press replaces the current sound. Hold a key and it plays only once.
+The starter set copies single-sound gesture assignments to **7**, **8** and **9**, including their trims and volume. Each copy can be edited independently. Existing 1.1 assignments open in Single mode with their saved levels and trims.
+
+### Keyboard shortcuts
+
+These shortcuts work while Sample Pad is active, including when Studio is in the tray. The green tray icon shows the current set number.
+
+| Keys | Action |
+| --- | --- |
+| Ctrl + Numpad 1–9 | Switch to that numbered saved set. Missing sets are ignored. |
+| Ctrl + Numpad 0 | Stop sound and stay in Sample Pad. |
+| Numpad key | Play one voice, replacing the previous sound. Release and tap again to retrigger. |
+
+### Multiple voices on a key
+
+Drop one or more audio files onto a key or select it and click **+ Add**. Adding a second voice to a Single pad switches it to Cycle. Choose a playback mode for each pad.
+
+| Mode | What plays |
+| --- | --- |
+| Single | The selected voice. Other voices stay in the list. |
+| Shuffle | A random voice, skipping the last one when multiple voices are available. |
+| Cycle | Each voice in list order, starting again at the top after the last one. |
+
+Use the voice dropdown and arrow buttons to pick and reorder voices. Rename, replace, remove, trim or preview the selected voice. Double-click a pad to preview its selected clip. Drag between keys to swap whole assignments. Hover over a key to see its voice list. Empty or unavailable voices play a short quiet beep.
+
+### Audio controls
+
+The **Smart import** checkboxes apply to new pad and gesture files. By default Studio trims quiet edges, matches the average level of active audio with a peak limit, and adds 3 ms fades to soften clicks. Source files stay untouched. To adjust an existing voice, use **Auto trim**, **Reset trim**, **Match volume** or **Soften edges** next to its waveform. Each voice has its own trim and processing settings.
+
+The pad slider affects every voice on that pad. **Master volume** scales all pads, gestures, previews and empty-pad beeps without changing Windows volume. Preview uses the editor settings immediately. Click **Apply** to save your changes for keyboard playback.
+
+### Managing sets
 
 Create, duplicate, rename or delete named sets in the editor. **Apply** saves the displayed set and makes it the current one. **Revert** restores the saved settings. Clearing a pad or deleting a set keeps the audio files. Right-click the tray icon to switch saved sets immediately, stop a sound or return to normal typing. Tray switching leaves unsaved editor changes intact.
 
-The green keypad tray icon means Sample Pad is active. The 16 physical keypad keys (digits, decimal, operators and keypad Enter) trigger sounds in place of their usual desktop input, regardless of Num Lock. The number row, separate navigation keys, Num Lock and ordinary Enter keep working. Matching numpad keys on external keyboards also trigger sounds. Software that reads input directly may still receive keypad events. Restarting Studio or reconnecting the keyboard restores normal typing.
+The 16 physical keypad keys (digits, decimal, operators and keypad Enter) trigger sounds in place of their usual desktop input, regardless of Num Lock. The number row, separate navigation keys, Num Lock and ordinary Enter keep working. Matching numpad keys on external keyboards also trigger sounds. Software that reads input directly may still receive keypad events. Restarting Studio or reconnecting the keyboard restores normal typing.
 
 Closing the panel keeps the listener running. The tray app restarts the listener after an exit or ten seconds without a heartbeat. Settings, audio imports and diagnostics stay beside the executable.
 

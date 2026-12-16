@@ -9,11 +9,14 @@ partial class Studio {
  readonly PadLink pads;
  static readonly string[] PadModes={"Off","Instant toggle","Toggle + gestures"};
  bool IsPad {get{return index==3;}}
- int padIndex=7;
+ int padIndex=7,voiceIndex;
+ int liveIndex,lastStops;
+ bool pendingSwitch;
  int dragSource=-1;
  PadSlot Slot {get{return s.Bank.Pads[padIndex];}}
  Label liveLabel,rogTile;
  Panel detail;
+ readonly ToolTip padTips=new ToolTip{InitialDelay=350,ShowAlways=true};
  PadTile[] tiles=new PadTile[PadKeys.Count];
  int[] counts=new int[PadKeys.Count];
  int lastState=-2;
@@ -32,12 +35,12 @@ partial class Studio {
 
  [DllImport("user32.dll")]
  static extern bool DestroyIcon(IntPtr icon);
- Icon MakePadIcon(){
+ Icon MakePadIcon(int number){
   using(var bmp=new Bitmap(32,32)){
    using(var g=Graphics.FromImage(bmp)){
-    g.Clear(rail);
-    using(var brush=new SolidBrush(C(101,220,177)))
-     for(int row=0;row<3;row++)for(int col=0;col<3;col++)g.FillRectangle(brush,3+9*col,3+9*row,7,7);
+    g.Clear(C(101,220,177));
+    using(var font=new Font("Segoe UI",number<10?25:number<100?18:13,FontStyle.Bold,GraphicsUnit.Pixel))
+     TextRenderer.DrawText(g,number.ToString(),font,new Rectangle(0,0,32,32),bg,TextFormatFlags.NoPadding|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
    }
    IntPtr native=bmp.GetHicon();
    try{using(var icon=Icon.FromHandle(native))return (Icon)icon.Clone();}
@@ -45,7 +48,6 @@ partial class Studio {
   }
  }
  void AddPadMenu(ContextMenuStrip menu){
-  padIcon=MakePadIcon();
   setsMenu=new ToolStripMenuItem("Sound sets");
   menu.Items.Add(setsMenu);
   returnToNormal=new ToolStripMenuItem("Return to normal typing",null,(o,e)=>{Wave.Stop();pads.Normal.Set();});
@@ -56,23 +58,29 @@ partial class Studio {
   };
  }
  void RefreshLive(Settings applied){
-  liveName=applied.Bank.Name;
+  liveIndex=applied.SelectedSet;
+  liveName=(liveIndex+1)+" · "+applied.Bank.Name;
+  var previous=padIcon;padIcon=MakePadIcon(liveIndex+1);
   while(setsMenu.DropDownItems.Count>0)setsMenu.DropDownItems[0].Dispose();
   for(int i=0;i<applied.SoundSets.Length;i++){
    int j=i;
-   var item=new ToolStripMenuItem(applied.SoundSets[i].Name.Replace("&","&&")){Checked=i==applied.SelectedSet};
+   var item=new ToolStripMenuItem((i+1)+"   "+applied.SoundSets[i].Name.Replace("&","&&")){Checked=i==applied.SelectedSet};
+   if(i<9)item.ShortcutKeyDisplayString="Ctrl + Num "+(i+1);
    item.Click+=(o,e)=>Safe(()=>SelectLiveSet(j));
    setsMenu.DropDownItems.Add(item);
   }
   ShowLiveState(pads.State);
+  if(previous!=null)previous.Dispose();
  }
- void SelectLiveSet(int j){
+ void SelectLiveSet(int j,bool hotkey=false){
   var saved=Settings.Load();
-  if(j==saved.SelectedSet)return;
+  if(j<0 || j>=saved.SoundSets.Length || j==saved.SelectedSet)return;
   saved.SelectedSet=j;saved.Save();
-  Wave.Stop();pads.Reload.Set();RefreshLive(saved);
+  Wave.Stop();
+  if(!hotkey)pads.SettingsChanged();
+  RefreshLive(saved);
   // Tray commands always use the saved sets. A dirty editor remains a draft.
-  if(!dirty){s=saved;Draw();}
+  if(!dirty){s=saved;voiceIndex=Slot.SingleIndex;Draw();}
   else note.Text="Live set changed. Apply to use your edited set instead.";
  }
  void ShowLiveState(int value){
@@ -87,12 +95,22 @@ partial class Studio {
   if(rogTile!=null && !rogTile.IsDisposed)StyleRog();
  }
  void PollPads(){
+  if(lastStops!=pads.Stops){lastStops=pads.Stops;Wave.Stop();}
+  int requested=pads.RequestedBank;
+  if(requested<0 || requested==liveIndex)pendingSwitch=false;
+  else if(Enabled && !pendingSwitch){
+   // The listener has already switched. Persist here without reloading
+   // the listener or cutting off a sound that immediately followed Ctrl.
+   pendingSwitch=true;
+   try{SelectLiveSet(requested,true);pendingSwitch=false;}
+   catch(Exception){note.Text="Could not save the shortcut selection. Check folder permissions.";}
+  }
   int value=pads.State;
   if(value!=lastState){
    if(value==0 && lastState==1)Wave.Stop();
    ShowLiveState(value);
   }
-  int interval=value==1 && Visible && IsPad?40:150;
+  int interval=value==1?Visible && IsPad?40:80:150;
   if(poll.Interval!=interval)poll.Interval=interval;
   long now=DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;
   if(Visible && now>=statusDue){Status();statusDue=now+600;}
@@ -110,7 +128,7 @@ partial class Studio {
 
  void DrawPads(){
   L(body,"SOUND SET",0,0,88,35,9,dim,true);
-  var list=Add(body,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=tile,ForeColor=white,Font=F(11,true),DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=25,AccessibleName="Sound set"},93,2,254,32);
+  var list=Add(body,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=tile,ForeColor=white,Font=F(11,true),DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=25,AccessibleName="Sound set"},93,2,318,32);
   list.DrawItem+=(o,e)=>{
    if(e.Index<0)return;
    using(var fill=new SolidBrush((e.State&DrawItemState.Selected)!=0?C(68,32,45):tile))
@@ -118,27 +136,28 @@ partial class Studio {
    var bounds=e.Bounds;bounds.X+=6;bounds.Width-=10;
    TextRenderer.DrawText(e.Graphics,(string)list.Items[e.Index],list.Font,bounds,white,TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter);
   };
-  list.Items.AddRange(s.SoundSets.Select(set=>set.Name).ToArray());
+  list.Items.AddRange(s.SoundSets.Select((set,n)=>(n+1)+"   "+set.Name).ToArray());
   list.SelectedIndex=s.SelectedSet;
   list.SelectionChangeCommitted+=(o,e)=>{
    if(s.SelectedSet==list.SelectedIndex)return;
-   s.SelectedSet=list.SelectedIndex;Change();Draw();
+   s.SelectedSet=list.SelectedIndex;voiceIndex=Slot.SingleIndex;Change();Draw();
   };
-  B(body,"New",360,0,74,35,()=>EditSet("New"));
-  B(body,"Duplicate",442,0,108,35,()=>EditSet("Duplicate"));
-  B(body,"Rename",558,0,96,35,()=>EditSet("Rename"));
-  B(body,"Delete",662,0,90,35,RemoveSet).Enabled=s.SoundSets.Length>1;
+  B(body,"New",424,0,74,35,()=>EditSet("New"));
+  B(body,"Duplicate",506,0,108,35,()=>EditSet("Duplicate"));
+  B(body,"Rename",622,0,96,35,()=>EditSet("Rename"));
+  B(body,"Delete",726,0,90,35,RemoveSet).Enabled=s.SoundSets.Length>1;
 
   // The GL702VM has a single-width 0 below 2. The gap on its left
   // belongs to the right arrow and must not be part of the soundboard.
-  rogTile=L(body,"ROG",0,59,89,56,11,red,true);
+  rogTile=L(body,"ROG",0,51,89,56,11,red,true);
   rogTile.TextAlign=ContentAlignment.MiddleCenter;StyleRog();
   AddTile(11,1,0);AddTile(12,2,0);AddTile(13,3,0);
   for(int row=1;row<=3;row++)for(int col=0;col<3;col++)AddTile(10-3*row+col,col,row);
   AddTile(14,3,1);AddTile(15,3,3);AddTile(0,1,4);AddTile(10,2,4);
-  Add(body,new Panel{BackColor=tile},389,59,1,308);
-  detail=Add(body,new Panel(),404,59,348,310);
-  L(body,"Drop audio onto a key. Drag keys to swap sounds. Double-click a key to preview.",0,375,752,27,9,dim);
+  Add(body,new Panel{BackColor=tile},389,51,1,356);
+  detail=Add(body,new Panel(),404,51,412,360);
+  L(body,"Ctrl + Num 1–9   Switch sets      Ctrl + Num 0   Stop",0,364,382,24,9,white,true);
+  L(body,"Drop files to add voices. Drag keys to swap.",0,387,382,23,9,dim);
   DrawDetails();
  }
  void StyleRog(){
@@ -148,7 +167,7 @@ partial class Studio {
   rogTile.Text=live?"ROG\nON":"ROG";
  }
  void AddTile(int id,int col,int row){
-  var t=tiles[id]=Add(body,new PadTile(PadKeys.Labels[id]),col*95,59+row*63,89,id>=14?119:56);
+  var t=tiles[id]=Add(body,new PadTile(PadKeys.Labels[id]),col*95,51+row*63,89,id>=14?119:56);
   t.Click+=(o,e)=>Safe(()=>SelectPad(id));
   t.DoubleClick+=(o,e)=>Safe(()=>{SelectPad(id);Preview();});
   t.KeyDown+=(o,e)=>{
@@ -177,53 +196,100 @@ partial class Studio {
    t.Over=false;
    if(dragSource>=0 && e.Data.GetDataPresent("ROGKeyStudio.Pad")){
     if(dragSource==id)return;
-    s.Bank.Swap(dragSource,id);Change();padIndex=id;DrawDetails();
+    s.Bank.Swap(dragSource,id);Change();padIndex=id;voiceIndex=Slot.SingleIndex;DrawDetails();
    }else if(e.Data.GetDataPresent(DataFormats.FileDrop)){
     string[] paths=(string[])e.Data.GetData(DataFormats.FileDrop);
-    if(paths.Length!=1 || !File.Exists(paths[0]) ||
-       !AudioTypes.Split(';').Contains("*"+Path.GetExtension(paths[0]),StringComparer.OrdinalIgnoreCase))
-     throw new Exception("Drop one supported audio file on a pad.");
+    if(paths==null || paths.Length==0 || paths.Any(path=>!File.Exists(path) ||
+       !AudioTypes.Split(';').Contains("*"+Path.GetExtension(path),StringComparer.OrdinalIgnoreCase)))
+     throw new Exception("Drop supported audio files on a pad.");
     SelectPad(id);ImportFiles(paths);
    }
   });
  }
  void SelectPad(int id){
   if(padIndex==id)return;
-  padIndex=id;DrawDetails();
+  padIndex=id;voiceIndex=Slot.SingleIndex;DrawDetails();
  }
  void UpdateTiles(){
   for(int i=0;i<tiles.Length;i++){
-   Clip c=s.Bank.Pads[i].Sound;
+   var pad=s.Bank.Pads[i];
+   Clip c=pad.Mode==VoiceMode.Single?pad.Sound:pad.Voices.FirstOrDefault();
    string text=c==null?"Empty":String.IsNullOrWhiteSpace(c.Title)?"Untitled":c.Title;
-   tiles[i].Describe(text,c!=null,i==padIndex);
+   string badge=pad.Voices.Count>1?"×"+pad.Voices.Count:"";
+   tiles[i].Describe(text,c!=null,i==padIndex,badge);
+   string hint=c==null?"Empty · Soft beep":pad.Mode+"  ·  "+pad.Voices.Count+"\n"+
+    String.Join("\n",pad.Voices.Take(10).Select((clip,n)=>(n+1)+". "+clip.Title))+(pad.Voices.Count>10?"\n…":"");
+   padTips.SetToolTip(tiles[i],hint);
   }
  }
  void DrawDetails(){
   Wave.Stop();
   while(detail.Controls.Count>0)detail.Controls[0].Dispose();
   UpdateTiles();
-  current=Slot.Sound;wave=null;
-  L(detail,"Numpad "+PadKeys.Labels[padIndex],0,0,157,34,14,white,true);
+  var slot=Slot;
+  if(slot.Mode==VoiceMode.Single)voiceIndex=slot.SingleIndex;
+  voiceIndex=Math.Max(0,Math.Min(voiceIndex,slot.Voices.Count-1));
+  current=slot.Voices.Count==0?null:slot.Voices[voiceIndex];wave=null;
+  L(detail,"Numpad "+PadKeys.Labels[padIndex],0,0,142,34,13,white,true);
+  for(int m=0;m<3;m++){
+   var mode=(VoiceMode)m;
+   var button=B(detail,mode.ToString(),144+91*m,0,86,33,()=>{
+    if(slot.Mode==mode)return;
+    slot.Mode=mode;
+    if(mode==VoiceMode.Single)slot.SingleIndex=voiceIndex;
+    Change();DrawDetails();
+   });
+   if(slot.Mode==mode)button.BackColor=C(204,27,54);
+  }
   if(current==null){
-   L(detail,"No sound assigned",0,73,348,38,15,white,true);
-   L(detail,"Choose an audio file or drop it on this pad.\nEmpty pads play a soft beep.",0,115,347,60,10,dim);
-   B(detail,"Choose file",0,197,171,40,Import).BackColor=C(204,27,54);
-   B(detail,"Preview beep",181,197,167,40,Preview);
+   L(detail,"No voices assigned",0,71,412,38,15,white,true);
+   L(detail,"Choose one or more files, or drop them on this key.\nEmpty pads play a soft beep.",0,115,412,60,10,dim);
+   B(detail,"Add voices",0,192,202,40,Import).BackColor=C(204,27,54);
+   B(detail,"Preview beep",212,192,200,40,Preview);
    return;
   }
-  B(detail,"Replace",160,0,98,34,Import);
-  B(detail,"Clear",266,0,82,34,()=>{s.Bank.Pads[padIndex]=new PadSlot();Change();DrawDetails();});
-  var name=Add(detail,new TextBox{Text=current.Title,MaxLength=80,BorderStyle=BorderStyle.FixedSingle,BackColor=tile,ForeColor=white,Font=F(11),AccessibleName="Sound name"},0,49,348,30);
-  name.TextChanged+=(o,e)=>{current.Title=name.Text;UpdateTiles();Change();};
+  var voices=Add(detail,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,
+   BackColor=tile,ForeColor=white,Font=F(10),DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=23,AccessibleName="Voice order"},0,43,228,30);
+  voices.DrawItem+=(o,e)=>{
+   if(e.Index<0)return;
+   using(var brush=new SolidBrush((e.State&DrawItemState.Selected)!=0?C(68,32,45):tile))
+    e.Graphics.FillRectangle(brush,e.Bounds);
+   var bounds=e.Bounds;bounds.X+=4;bounds.Width-=8;
+   TextRenderer.DrawText(e.Graphics,(e.Index+1)+" / "+slot.Voices.Count+"   "+slot.Voices[e.Index].Title,voices.Font,bounds,white,
+    TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+  };
+  voices.Items.AddRange(slot.Voices.ToArray());
+  voices.SelectedIndex=voiceIndex;
+  voices.SelectionChangeCommitted+=(o,e)=>{
+   if(voices.SelectedIndex<0 || voices.SelectedIndex==voiceIndex)return;
+   voiceIndex=voices.SelectedIndex;
+   if(slot.Mode==VoiceMode.Single){slot.SingleIndex=voiceIndex;Change();}
+   BeginInvoke(new Action(()=>{if(!voices.IsDisposed)DrawDetails();}));
+  };
+  B(detail,"↑",235,41,37,31,()=>MoveVoice(-1)).Enabled=voiceIndex>0;
+  B(detail,"↓",278,41,37,31,()=>MoveVoice(1)).Enabled=voiceIndex<slot.Voices.Count-1;
+  B(detail,"+ Add",322,41,90,31,Import);
+  var name=Add(detail,new TextBox{Text=current.Title,MaxLength=80,BorderStyle=BorderStyle.FixedSingle,BackColor=tile,ForeColor=white,Font=F(11),AccessibleName="Sound name"},0,84,228,30);
+  name.TextChanged+=(o,e)=>{current.Title=name.Text;voices.Invalidate();UpdateTiles();Change();};
+  B(detail,"Replace",235,81,80,31,()=>ChooseAudio(true));
+  B(detail,"Remove",322,81,90,31,()=>{
+   slot.Remove(voiceIndex);Change();DrawDetails();
+  });
   try{
    wave=new Wave(current);
    if(current.Start<0 || current.Start>=wave.LengthMs ||
       (current.End!=0 && (current.End<=current.Start || current.End>wave.LengthMs)))throw new InvalidDataException();
   }
-  catch{wave=null;L(detail,"Sound unavailable. Replace or clear this pad.",0,103,348,70,11,red);return;}
+  catch{wave=null;L(detail,"Sound unavailable. Replace or remove this voice.",0,124,412,70,11,red);return;}
   Editor(detail,true);
  }
 
+ void MoveVoice(int direction){
+  int target=voiceIndex+direction;
+  if(target<0 || target>=Slot.Voices.Count)return;
+  Slot.Move(voiceIndex,target);voiceIndex=target;
+  Change();DrawDetails();
+ }
  void EditSet(string action){
   bool rename=action=="Rename",duplicate=action=="Duplicate";
   string suggestion=rename?s.Bank.Name:duplicate?s.Bank.Name+" copy":"New set";
@@ -244,7 +310,7 @@ partial class Studio {
    else{
     var bank=duplicate?s.Bank.Copy(value):new PadSet{Name=value};
     s.SoundSets=s.SoundSets.Concat(new[]{bank}).ToArray();
-    s.SelectedSet=s.SoundSets.Length-1;
+    s.SelectedSet=s.SoundSets.Length-1;voiceIndex=Slot.SingleIndex;
    }
    Change();Draw();
   }
@@ -252,7 +318,7 @@ partial class Studio {
  void RemoveSet(){
   if(s.SoundSets.Length<=1 || MessageBox.Show(this,"Delete “"+s.Bank.Name+"” and its assignments? Audio files will be kept.","Delete sound set",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
   s.SoundSets=s.SoundSets.Where(set=>set!=s.Bank).ToArray();
-  s.SelectedSet=Math.Min(s.SoundSets.Length-1,s.SelectedSet);
+  s.SelectedSet=Math.Min(s.SoundSets.Length-1,s.SelectedSet);voiceIndex=Slot.SingleIndex;
   Change();Draw();
  }
 }
@@ -261,7 +327,7 @@ sealed partial class PadTile:Control {
  readonly string key;
  readonly Font legend=new Font("Segoe UI",12,FontStyle.Bold);
  readonly Font caption=new Font("Segoe UI",9);
- string name;
+ string name,badge;
  bool assigned,selected,over,lit;
  public long LitUntil;
  public bool Lit {set{if(lit!=value){lit=value;Invalidate();}}}
@@ -272,8 +338,8 @@ sealed partial class PadTile:Control {
   DoubleBuffered=true;AccessibleRole=AccessibleRole.PushButton;
   SetStyle(ControlStyles.StandardClick|ControlStyles.StandardDoubleClick|ControlStyles.Selectable,true);
  }
- public void Describe(string text,bool full,bool chosen){
-  name=text;assigned=full;selected=chosen;
+ public void Describe(string text,bool full,bool chosen,string count){
+  name=text;assigned=full;selected=chosen;badge=count;
   AccessibleName="Numpad "+key+", "+text;
   Invalidate();
  }
@@ -290,6 +356,7 @@ sealed partial class PadTile:Control {
   var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
   int center=Height/2;
   TextRenderer.DrawText(g,key,legend,new Rectangle(3,center-23,Width-6,25),Color.White,flags);
+  if(!String.IsNullOrEmpty(badge))TextRenderer.DrawText(g,badge,caption,new Rectangle(Width-30,3,27,16),Color.White,flags);
   TextRenderer.DrawText(g,name,caption,new Rectangle(5,center+2,Width-10,19),lit?Color.White:assigned?Color.FromArgb(230,232,242):Color.FromArgb(150,155,174),flags);
   if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(4,4,Width-8,Height-8));
  }

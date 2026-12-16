@@ -8,6 +8,8 @@ using System.Linq;
 public class Clip {
  public string FileName,Title;
  public int Start,End;
+ public bool MatchLevel,Fade;
+ public Clip Copy(){return (Clip)MemberwiseClone();}
  public override string ToString(){return Title;}
 }
 public class BindingKey {
@@ -21,6 +23,8 @@ public class BindingKey {
 }
 public class Settings {
  public bool Enabled=true;
+ public int MasterVolume=100;
+ public bool TrimImports=true,MatchImports=true,FadeImports=true;
  public PadMode SamplePad;
  public PadSet[] SoundSets;
  public int SelectedSet;
@@ -34,6 +38,7 @@ public class Settings {
   return new Clip{Title="FAH!",FileName=legacy?"chime.wav":"fah.wav"};
  }
  void InitializePads(){
+  MasterVolume=Math.Max(0,Math.Min(100,MasterVolume));
   // Only the first load of a pre-pad configuration seeds the starter
   // set. Previously cleared pads stay empty when settings are reopened.
   if(SoundSets==null || SoundSets.Length==0){
@@ -66,8 +71,8 @@ public class Settings {
 }
 public class Wave {
  public byte[] data;
- Wave(byte[] samples){data=samples;}
- public static byte[] Beep(){
+ internal Wave(byte[] samples){data=samples;}
+ public static byte[] Beep(int master=100){
   const int n=2646; // 60 ms at 44.1 kHz, with a soft attack and release
   var pcm=new byte[n*2];
   for(int i=0;i<n;i++){
@@ -75,7 +80,7 @@ public class Wave {
    short sample=(short)(2600*envelope*Math.Sin(2*Math.PI*740*i/44100));
    pcm[i*2]=(byte)sample;pcm[i*2+1]=(byte)(sample>>8);
   }
-  return new Wave(pcm).Render(new Clip(),100);
+  return new Wave(pcm).Render(new Clip(),100,master);
  }
  public int LengthMs {get{return (int)Math.Ceiling(data.Length/88.2);}}
  public Wave(Clip c){
@@ -90,21 +95,77 @@ public class Wave {
    throw new InvalidDataException("Cannot read this sound.");
   }
  }
- public byte[] Render(Clip c,int volume){
+ // Measure 5 ms blocks. Trim only the edges and leave a short margin
+ // for consonants and room tone. A silent clip keeps its full length.
+ const int BlockBytes=442;
+ double BlockPower(int start,int end){
+  double sum=0;
+  for(int i=start;i<end;i+=2){
+   double v=BitConverter.ToInt16(data,i);sum+=v*v;
+  }
+  return sum/((end-start)/2);
+ }
+ public void TrimSilence(Clip clip){
+  int first=-1,last=0;
+  double peakPower=0;
+  for(int p=0;p<data.Length;p+=BlockBytes)
+   peakPower=Math.Max(peakPower,BlockPower(p,Math.Min(p+BlockBytes,data.Length)));
+  double threshold=Math.Max(64*64,peakPower/4000);
+  for(int p=0;p<data.Length;p+=BlockBytes){
+   int end=Math.Min(p+BlockBytes,data.Length);
+   if(BlockPower(p,end)<threshold)continue;
+   if(first<0)first=p;
+   last=end;
+  }
+  if(first<0)return;
+  clip.Start=Math.Max(0,(int)(first/88.2)-8);
+  int finish=(int)Math.Ceiling(last/88.2)+20;
+  clip.End=finish>=LengthMs?0:finish;
+ }
+ public void PrepareImport(Clip clip,Settings settings){
+  if(settings.TrimImports)TrimSilence(clip);
+  clip.MatchLevel=settings.MatchImports;
+  clip.Fade=settings.FadeImports;
+ }
+ // Match active speech to a common RMS target, limited by 1 dB of
+ // peak headroom and a maximum boost of 12 dB. Do not lift silence.
+ double LevelGain(int start,int end){
+  double peak=0,power=0;
+  int samples=0;
+  for(int i=start;i<end;i+=2)peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(data,i)));
+  if(peak<128)return 1;
+  double gate=Math.Max(64*64,peak*peak/10000);
+  for(int p=start;p<end;p+=BlockBytes){
+   int stop=Math.Min(p+BlockBytes,end);
+   double block=BlockPower(p,stop);
+   if(block<gate)continue;
+   power+=block*(stop-p);samples+=stop-p;
+  }
+  return samples==0?1:Math.Min(29200/peak,Math.Min(4,4125/Math.Sqrt(power/samples)));
+ }
+ public byte[] Render(Clip c,int volume,int master=100){
   int start=(int)(c.Start*44.1)*2,end=c.End==0?data.Length:Math.Min(data.Length,(int)(c.End*44.1)*2);
   if(end<=start)throw new Exception("End must be after start.");
   using(var m=new MemoryStream())using(var w=new BinaryWriter(m)){
    w.Write(0x46464952);w.Write(36+end-start);w.Write(0x45564157);w.Write(0x20746d66);w.Write(16);
    w.Write((short)1);w.Write((short)1);w.Write(44100);w.Write(88200);w.Write((short)2);w.Write((short)16);
    w.Write(0x61746164);w.Write(end-start);
-   if(volume==100)w.Write(data,start,end-start);
-   else for(int i=start;i<end;i+=2)w.Write((short)(BitConverter.ToInt16(data,i)*volume/100));
+   double gain=volume*master/10000.0;
+   if(c.MatchLevel && gain>0)gain*=LevelGain(start,end);
+   int fade=c.Fade?Math.Min(132,(end-start)/4):0;
+   if(gain==1 && fade==0)w.Write(data,start,end-start);
+   else for(int i=start;i<end;i+=2){
+    double scale=gain;
+    int edge=Math.Min(i-start,end-2-i)/2;
+    if(edge<fade)scale*=edge/(double)fade;
+    w.Write((short)Math.Max(short.MinValue,Math.Min(short.MaxValue,BitConverter.ToInt16(data,i)*scale)));
+   }
    return m.ToArray();
   }
  }
  static SoundPlayer player;
  public static void Stop(){lock(typeof(Wave))if(player!=null){player.Stop();player.Dispose();player=null;}}
- public void Play(Clip c,int volume){Play(Render(c,volume));}
+ public void Play(Clip c,int volume,int master=100){Play(Render(c,volume,master));}
  public static void Play(byte[] rendered){
   lock(typeof(Wave)){Stop();player=new SoundPlayer(new MemoryStream(rendered));player.Load();player.Play();}
  }
@@ -124,7 +185,7 @@ class Gesture {
   if(Test!=null){Test(index);return;}
   try{
    var key=cfg.Keys[index];var clip=key.Pick(random);
-   if(clip!=null)new Wave(clip).Play(clip,key.Volume);
+   if(clip!=null)new Wave(clip).Play(clip,key.Volume,cfg.MasterVolume);
    else if(key.Mode==3 && File.Exists(key.Target))Process.Start(new ProcessStartInfo(key.Target){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(key.Target)});
    else return;
    File.WriteAllText(Settings.Dir+"status.txt","Triggered "+index+" "+DateTime.Now);

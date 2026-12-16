@@ -92,6 +92,90 @@ class Tests {
   Check(audio[8].SequenceEqual(new Wave(bank.Pads[8].Sound).Render(bank.Pads[8].Sound,53)) && audio[8]==audio[8],"cached volume and trim");
   Console.WriteLine("Passed: legacy settings, independent sound sets, trim, volume, beep, missing clips and reuse");
  }
+ static int Peak(byte[] data){
+  int result=0;
+  for(int i=44;i<data.Length;i+=2)result=Math.Max(result,Math.Abs((int)BitConverter.ToInt16(data,i)));
+  return result;
+ }
+ static void TestSmartAudio(){
+  var pcm=new byte[88200];
+  for(int i=8820;i<35280;i++){
+   short value=(short)((i%64<32)?1500:-1500);
+   pcm[i*2]=(byte)value;pcm[i*2+1]=(byte)(value>>8);
+  }
+  var wave=new Wave(pcm);
+  var source=pcm.ToArray();
+  var clip=new Clip();
+  var preferences=Settings.Load();
+  wave.PrepareImport(clip,preferences);
+  Check(clip.Start>=185 && clip.Start<200 && clip.End>800 && clip.End<=830,"smart trim preserves speech margins");
+  // The two blocks straddling the padded edges include some silence.
+  // Check within 1% here, then check exact gain on the solid region.
+  Check(clip.MatchLevel && clip.Fade && Math.Abs(Peak(wave.Render(clip,100))-4125)<42,"balance active speech");
+  clip.Start=250;clip.End=700;
+  byte[] shaped=wave.Render(clip,100);
+  Check(BitConverter.ToInt16(shaped,44)==0 && BitConverter.ToInt16(shaped,shaped.Length-2)==0 && Peak(shaped)==4125,"short fades on trimmed edges");
+  Check(Peak(wave.Render(clip,50,40))==825 && Peak(wave.Render(clip,100,0))==0,"pad and master gains multiply");
+  Check(source.SequenceEqual(pcm),"nondestructive processing");
+  preferences.TrimImports=preferences.MatchImports=preferences.FadeImports=false;
+  var plain=new Clip();
+  wave.PrepareImport(plain,preferences);
+  Check(wave.Render(plain,100).Skip(44).SequenceEqual(source),"disabled import processing");
+  var silent=new Wave(new byte[1200]);var test=new Clip{MatchLevel=true,Fade=true};
+  silent.TrimSilence(test);
+  Check(test.Start==0 && test.End==0 && Peak(silent.Render(test,100))==0,"silence remains silent");
+  var soft=new Wave(Enumerable.Repeat((byte)0,4410).ToArray());
+  for(int i=0;i<soft.data.Length;i+=2)soft.data[i]=120;
+  soft.TrimSilence(test);
+  Check(Peak(soft.Render(test,100))==120,"quiet voice preserved");
+  pcm[44000]=255;pcm[44001]=127;
+  Check(Peak(wave.Render(clip,100))<=29200,"peak headroom");
+  Check(Peak(Wave.Beep(0))==0 && Peak(Wave.Beep(50))<=Peak(Wave.Beep())/2+1,"master scales beep");
+  Console.WriteLine("Passed: silence margins, quiet and silent clips, gain limiting, fades and master volume");
+ }
+ static void TestVoices(){
+  var s=Settings.Load();
+  byte[] saved=File.ReadAllBytes(Settings.Dir+"settings.xml");
+  try{
+   // v1.1 kept exactly one Sound element on each populated slot.
+   File.WriteAllText(Settings.Dir+"settings.xml","<Settings><SamplePad>Gestures</SamplePad><SoundSets><PadSet><Name>Old</Name><Pads>"+
+    "<PadSlot><Sound><FileName>fah.wav</FileName><Title>First</Title><Start>20</Start><End>140</End></Sound><Volume>75</Volume></PadSlot>"+
+    "</Pads></PadSet></SoundSets></Settings>");
+   s=Settings.Load();
+   var slot=s.Bank.Pads[0];
+   Check(s.MasterVolume==100 && s.TrimImports && s.MatchImports && s.FadeImports && slot.Mode==VoiceMode.Single && slot.Voices.Count==1 &&
+    slot.Sound.Start==20 && !slot.Sound.MatchLevel && !slot.Sound.Fade && slot.Volume==75,"v1.1 compatibility");
+   var two=slot.Sound.Copy();two.Title="Second";two.End=240;two.Fade=true;
+   var three=slot.Sound.Copy();three.Title="Third";three.End=340;three.MatchLevel=true;
+   slot.Add(new[]{two,three});
+   var audio=new PadAudio(s.Bank,Console.WriteLine);
+   var one=audio[0];var second=audio[0];var third=audio[0];
+   Check(one.Length<second.Length && second.Length<third.Length && audio[0]==one,"ordered cycle and wrap");
+   slot.Mode=VoiceMode.Shuffle;
+   byte[] previous=one;
+   var distinct=new HashSet<byte[]>();
+   for(int i=0;i<250;i++){
+    var choice=audio[0];Check(choice!=previous,"shuffle repeats");previous=choice;distinct.Add(choice);
+   }
+   Check(distinct.Count==3,"all voices shuffled");
+   slot.Mode=VoiceMode.Single;slot.SingleIndex=1;
+   Check(audio[0]==second && audio[0]==second,"selected single voice");
+   slot.Move(1,0);
+   Check(slot.Sound==two && slot.SingleIndex==0,"reorder tracks single selection");
+   var copy=slot.Copy();copy.Voices[0].Title="Copy";copy.Remove(1);
+   Check(slot.Sound.Title=="Second" && slot.Voices.Count==3 && copy.Voices.Count==2,"duplicate isolates voice edits");
+   s.MasterVolume=37;s.FadeImports=false;s.Save();s=Settings.Load();slot=s.Bank.Pads[0];
+   Check(slot.Voices.Count==3 && slot.Sound.Fade && slot.Voices[2].MatchLevel && s.MasterVolume==37 && !s.FadeImports,"multi-voice XML round trip");
+   var muted=new PadAudio(s.Bank,Console.WriteLine,0);
+   Check(Peak(muted[0])==0 && Peak(muted[1])==0,"master mutes loaded voices and empty pads");
+   slot.Remove(2);slot.Remove(1);slot.Mode=VoiceMode.Shuffle;
+   var single=new PadAudio(s.Bank,Console.WriteLine);
+   Check(single[0]==single[0],"shuffle with one voice");
+   slot.Remove(0);s.Save();
+   Check(Settings.Load().Bank.Pads[0].Sound==null,"empty slot persists");
+  }finally{File.WriteAllBytes(Settings.Dir+"settings.xml",saved);}
+  Console.WriteLine("Passed: v1.1 upgrade, voice modes, reorder, remove, copy and v1.2 persistence");
+ }
  [STAThread] static int Main(string[] args){
   try{
    if(args.Length==3 && args[0]=="--listen"){RogKeyChime.TestWorker(args);return 0;}
@@ -100,7 +184,7 @@ class Tests {
     Studio.TestPanel(true);return 0;
    }
    if(!Path.GetFileName(Settings.Dir.TrimEnd(Path.DirectorySeparatorChar)).StartsWith("RogKeyTests-"))throw new Exception("Run test.ps1 in an isolated directory.");
-   TestGestures();TestKeys();TestSettings();
+   TestGestures();TestKeys();TestSettings();TestSmartAudio();TestVoices();
    Studio.TestPanel(false,args.Contains("--import"));
    PadListener.TestRouting(args.Contains("--hook"));
    if(args.Contains("--recovery"))RogKeyChime.TestRecovery();
@@ -128,14 +212,19 @@ partial class Studio {
    ui.kind[1].PerformClick();
    ui.s.Keys[2].Mode=0;ui.Apply();
    Tests.Check(link.Reload.WaitOne(0) && Settings.Load().Bank.Pads[8].Sound.Title=="Changed","apply and notify");
-   ui.SelectLiveSet(0);
+   link.Switched(link.Revision,0);ui.PollPads();
+   Tests.Check(ui.liveIndex==0 && !link.Reload.WaitOne(0),"hotkey persists without restarting audio");
    Tests.Check(ui.s.SelectedSet==0 && Settings.Load().SelectedSet==0 && ui.s.SamplePad==PadMode.Instant,"tray switch");
    ui.SelectPad(7);ui.detail.Controls.OfType<TextBox>().Single().Text="Draft";
    ui.SelectLiveSet(1);
    Tests.Check(ui.dirty && ui.Slot.Sound.Title=="Draft" && Settings.Load().SoundSets[0].Pads[7].Sound.Title=="Chime","tray preserves draft");
+   Tests.Check(link.RequestedBank==-1 && ui.liveIndex==1,"tray overrides old keyboard request");
+   link.Switched(link.Revision-1,0);ui.PollPads();
+   Tests.Check(ui.liveIndex==1 && ui.Slot.Sound.Title=="Draft","stale shortcut ignored");
    link.State=1;link.Flash(7);ui.PollPads();
    Tests.Check(ui.tiles[7].LitUntil>0 && ui.tray.Icon==ui.padIcon,"live feedback");
    ui.Snapshot("Active");
+   using(var bitmap=ui.padIcon.ToBitmap())bitmap.Save(Settings.Dir+"Tray.png");
    ui.returnToNormal.PerformClick();Tests.Check(link.Normal.WaitOne(0),"tray return command");
    foreach(var mode in new[]{Microsoft.Win32.PowerModes.Suspend,Microsoft.Win32.PowerModes.Resume}){
     ui.PowerChanged(null,new Microsoft.Win32.PowerModeChangedEventArgs(mode));
@@ -148,11 +237,18 @@ partial class Studio {
    ui.dragSource=-1;
    Tests.Check(ui.Slot.Sound.Title=="Draft" && ui.s.Bank.Pads[7].Sound==null,"pad drag and swap");
    if(import){
-    ui.tiles[0].TestDrop(new DataObject(DataFormats.FileDrop,new[]{Settings.Dir+"fah.wav"}));
+    File.Copy(Settings.Dir+"fah.wav",Settings.Dir+"two.wav");
+    ui.tiles[0].TestDrop(new DataObject(DataFormats.FileDrop,new[]{Settings.Dir+"fah.wav",Settings.Dir+"two.wav"}));
     var timer=Stopwatch.StartNew();
     while(!ui.Enabled && timer.ElapsedMilliseconds<10000){Application.DoEvents();Thread.Sleep(15);}
-    Tests.Check(ui.Enabled && ui.padIndex==0 && ui.Slot.Sound.Title=="fah" && File.Exists(Settings.Dir+ui.Slot.Sound.FileName),"file drop and FFmpeg conversion");
-    Console.WriteLine("Passed: dropped file imported through FFmpeg");
+    Tests.Check(ui.Enabled && ui.padIndex==0 && ui.Slot.Sound.Title=="fah" && File.Exists(Settings.Dir+ui.Slot.Sound.FileName)
+     && ui.Slot.Voices.Count==2 && ui.Slot.Mode==VoiceMode.Cycle && ui.Slot.Sound.MatchLevel && ui.Slot.Sound.Fade,"file drop and FFmpeg conversion");
+    ui.MoveVoice(1);
+    ui.detail.Controls.OfType<Button>().Single(b=>b.Text=="Shuffle").PerformClick();
+    ui.master.Value=72;
+    Tests.Check(ui.Slot.Voices[1].Title=="fah" && ui.Slot.Mode==VoiceMode.Shuffle && ui.s.MasterVolume==72,"voice controls and master slider");
+    ui.Snapshot("Voices");
+    Console.WriteLine("Passed: multi-file import through FFmpeg, editor playback modes, master and reorder");
    }
    Console.WriteLine("Passed: editor, apply, tray set switch, draft preservation, pad feedback and return command");
   }
@@ -173,6 +269,7 @@ sealed partial class PadTile {
 }
 
 sealed partial class PadKeyboard {
+ public void TestCtrl(bool right,bool up){UpdateControl(right,up);}
  public void TestNative(){
   StartPump();
   dispatcher.Invoke(new Action(delegate{
@@ -215,6 +312,34 @@ sealed partial class PadListener {
    listener.ReadReady(handles);
    listener.keyboard.SimulateHit(0x47);listener.ReadReady(handles);
    Tests.Check(tray.State==1 && played.Count==4 && played[3]!=PadAudio.Empty,"switch while active");
+   var keyboard=listener.keyboard;
+   keyboard.TestCtrl(false,false);
+   keyboard.SimulateHit(0x50); // Ctrl + 2
+   keyboard.TestCtrl(false,true);
+   keyboard.SimulateHit(0x48); // hit 8 before any tray processing
+   listener.ReadReady(handles);
+   Tests.Check(played.Count==5 && played.Last()!=PadAudio.Empty && tray.RequestedBank==1 && tray.Count(2)==0,"ordered hotkey and voice");
+   keyboard.TestCtrl(true,false);
+   keyboard.SimulateHit(0x49); // no ninth set
+   listener.ReadReady(handles);
+   Tests.Check(played.Count==5 && tray.RequestedBank==1,"absent set consumed quietly");
+   int stops=tray.Stops;
+   keyboard.SimulateHit(0x52); // Ctrl + 0
+   listener.ReadReady(handles);
+   Tests.Check(played.Count==5 && tray.State==1 && tray.Stops==stops+1,"stop retains active set without beep");
+   keyboard.SimulateHit(0x4f);listener.ReadReady(handles);
+   Tests.Check(tray.RequestedBank==0 && played.Count==5,"right Ctrl switches");
+   keyboard.TestCtrl(true,true);keyboard.SimulateHit(0x52);listener.ReadReady(handles);
+   Tests.Check(played.Count==6 && played.Last()==PadAudio.Empty,"regular zero after Ctrl release");
+   config.SoundSets=Enumerable.Range(1,9).Select(i=>new PadSet{Name="Bank "+i}).ToArray();
+   config.Save();tray.SettingsChanged();listener.ReadReady(handles);
+   keyboard.TestCtrl(false,false);
+   int[] digits={0x4f,0x50,0x51,0x4b,0x4c,0x4d,0x47,0x48,0x49};
+   for(int n=8;n>=0;n--){
+    keyboard.SimulateHit(digits[n]);listener.ReadReady(handles);
+    Tests.Check(tray.RequestedBank==n && played.Count==6 && listener.settings.SelectedSet==n,"Ctrl + numpad "+(n+1));
+   }
+   keyboard.TestCtrl(false,true);
    tray.Normal.Set();listener.ReadReady(handles);
    Tests.Check(tray.State==0,"tray normal command");
    listener.Normal(true);

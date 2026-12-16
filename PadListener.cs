@@ -14,7 +14,7 @@ sealed class PadLink : IDisposable {
  public readonly EventWaitHandle Reload,Normal,Stop;
  public PadLink(int parent){
   string prefix=@"Local\RogKeyPad_"+parent+"_";
-  map=MemoryMappedFile.CreateOrOpen(prefix+"display",4*(PadKeys.Count+1));
+  map=MemoryMappedFile.CreateOrOpen(prefix+"display",4*(PadKeys.Count+4));
   view=map.CreateViewAccessor();
   Reload=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"reload");
   Normal=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"normal");
@@ -24,9 +24,33 @@ sealed class PadLink : IDisposable {
  public int State {get{return view.ReadInt32(0);} set{view.Write(0,value);}}
  public int Count(int i){return view.ReadInt32(4*(i+1));}
  public void Flash(int i){view.Write(4*(i+1),unchecked(Count(i)+1));}
+ // The tray is the sole settings writer. Mark hotkey changes with the
+ // revision that supplied the bank order to avoid replaying a stale switch.
+ const int RevisionOffset=4*(PadKeys.Count+1),BankOffset=RevisionOffset+4,StopOffset=BankOffset+4;
+ public int Revision {get{return view.ReadInt32(RevisionOffset);}}
+ public void SettingsChanged(){
+  view.Write(RevisionOffset,(Revision+1)&0xffffff);
+  view.Write(BankOffset,0);
+  Reload.Set();
+ }
+ public void Switched(int revision,int index){view.Write(BankOffset,(revision<<8)|(index+1));}
+ public int RequestedBank {
+  get{
+   int value=view.ReadInt32(BankOffset);
+   return ((uint)value>>8)==Revision?(value&255)-1:-1;
+  }
+ }
+ public int Stops {get{return view.ReadInt32(StopOffset);}}
+ public void StopPreview(){view.Write(StopOffset,unchecked(Stops+1));}
  public void Dispose(){
   Reload.Dispose();Normal.Dispose();Stop.Dispose();view.Dispose();map.Dispose();
  }
+}
+
+struct PadCommand {
+ public readonly int Key;
+ public readonly bool Shortcut;
+ public PadCommand(int key,bool ctrl){Key=key;Shortcut=ctrl && key>=0 && key<=9;}
 }
 
 // All hook operations, including removal, run on one dedicated message loop.
@@ -44,21 +68,29 @@ sealed partial class PadKeyboard {
  static extern IntPtr CallNextHookEx(IntPtr hook,int code,IntPtr message,ref KeyEvent key);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
  static extern IntPtr GetModuleHandle(string name);
+ [DllImport("user32.dll")]
+ static extern short GetAsyncKeyState(int key);
 
  readonly PadInput input=new PadInput();
  readonly HookProc callback;
- readonly Action<int> onHit;
+ readonly Action<PadCommand> onHit;
+ int controls;
  Control dispatcher;
  IntPtr handle;
- public PadKeyboard(Action<int> onHit){
+ public PadKeyboard(Action<PadCommand> onHit){
   this.onHit=onHit;callback=Filter;
+ }
+ void UpdateControl(bool right,bool up){
+  int bit=right?2:1;
+  controls=up?controls&~bit:controls|bit;
  }
  IntPtr Filter(int code,IntPtr message,ref KeyEvent key){
   if(code==0 && (key.flags&Injected)==0){
+   if(key.scan==0x1d)UpdateControl((key.flags&Extended)!=0,(key.flags&KeyUp)!=0);
    int index=PadKeys.FromScan(key.scan,(key.flags&Extended)!=0);
    bool hit;
    if(input.Handle(index,(key.flags&KeyUp)!=0,out hit)){
-    if(hit)onHit(index);
+    if(hit)onHit(new PadCommand(index,controls!=0 && (key.flags&32)==0));
     if(!input.Active && input.Held==0)Remove();
     return (IntPtr)1;
    }
@@ -93,7 +125,12 @@ sealed partial class PadKeyboard {
    StartPump();
   }
   dispatcher.Invoke(new Action(delegate{
-   if(active)Attach();
+   if(active){
+    Attach();
+    // A Ctrl key may already be down when the ROG key arms the pad.
+    UpdateControl(false,GetAsyncKeyState(0xa2)>=0);
+    UpdateControl(true,GetAsyncKeyState(0xa3)>=0);
+   }
    if(disconnected)input.Reset();
    input.Active=active;
    // Drain just the keys already held when returning to normal typing.
@@ -108,8 +145,10 @@ sealed partial class PadListener {
  readonly Action<string> log;
  readonly Action<byte[]> play;
  readonly AutoResetEvent hit=new AutoResetEvent(false);
- readonly ConcurrentQueue<int> pending=new ConcurrentQueue<int>();
+ readonly ConcurrentQueue<PadCommand> pending=new ConcurrentQueue<PadCommand>();
  volatile PadAudio audio;
+ Settings settings;
+ int revision;
  public readonly Gesture Gesture=new Gesture();
  public PadListener(PadLink link,Action<string> log,Action<byte[]> play){
   this.link=link;this.log=log;
@@ -118,16 +157,30 @@ sealed partial class PadListener {
   Gesture.TogglePad=Toggle;
  }
  public void Configure(){
-  var settings=Settings.Load();
+  revision=link.Revision;
+  settings=Settings.Load();
   Gesture.Configure(settings);
   if(!settings.Enabled || settings.SamplePad==PadMode.Off){
    Normal();audio=null;
   }else{
-   var next=new PadAudio(settings.Bank,log);
-   audio=next;
-   next.Preload(()=>audio==next);
    Stop();
+   LoadBank(settings.SelectedSet);
   }
+ }
+ void LoadBank(int index){
+  settings.SelectedSet=index;
+  var next=new PadAudio(settings.Bank,log,settings.MasterVolume);
+  audio=next;
+  next.Preload(()=>audio==next);
+ }
+ void Shortcut(int number){
+  int index=number-1;
+  if(index>=settings.SoundSets.Length || index==settings.SelectedSet)return;
+  // Do not drain the queue. The next press may already be waiting.
+  Wave.Stop();link.StopPreview();
+  if(index<0)return;
+  LoadBank(index);
+  link.Switched(revision,index);
  }
  public void Normal(bool disconnected=false){
   keyboard.SetActive(false,disconnected);
@@ -146,7 +199,7 @@ sealed partial class PadListener {
   }
  }
  void Stop(){
-  int unused;
+  PadCommand unused;
   while(pending.TryDequeue(out unused)){}
   Wave.Stop();
  }
@@ -160,9 +213,11 @@ sealed partial class PadListener {
    case 2:Stop();break;
    case 3:return true;
    case 4:
-    int i;
-    while(pending.TryDequeue(out i)){
+    PadCommand command;
+    while(pending.TryDequeue(out command)){
      if(link.State!=1 || audio==null)continue;
+     int i=command.Key;
+     if(command.Shortcut){Shortcut(i);continue;}
      link.Flash(i);
      try{play(audio[i]);}
      catch(Exception e){log("Pad playback: "+e.Message);}

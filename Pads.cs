@@ -1,18 +1,48 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Threading;
 
 public enum PadMode { Off, Instant, Gestures }
 
-public sealed class PadSlot {
- public Clip Sound;
- public int Volume=100;
+public enum VoiceMode { Single, Shuffle, Cycle }
 
+public sealed class PadSlot {
+ public int Volume=100;
+ public VoiceMode Mode;
+ public int SingleIndex;
+ public List<Clip> Voices=new List<Clip>();
+
+ // v1.1 stored one <Sound>. Read that format, but only write the
+ // ordered collection so moving or removing a voice can't duplicate it.
+ public Clip Sound {
+  get{return Voices.Count==0?null:Voices[SingleIndex];}
+  set{Voices.Clear();SingleIndex=0;if(value!=null)Voices.Add(value);}
+ }
+ public bool ShouldSerializeSound(){return false;}
+ public void Normalize(){
+  Voices.RemoveAll(c=>c==null);
+  SingleIndex=Math.Max(0,Math.Min(SingleIndex,Voices.Count-1));
+  Volume=Math.Min(100,Math.Max(0,Volume));
+ }
  public PadSlot Copy(){
-  var c=Sound;
-  return new PadSlot {Volume=Volume,Sound=c==null?null:new Clip{
-   FileName=c.FileName,Title=c.Title,Start=c.Start,End=c.End
-  }};
+  return new PadSlot{Volume=Volume,Mode=Mode,SingleIndex=SingleIndex,Voices=Voices.Select(c=>c.Copy()).ToList()};
+ }
+ public void Add(IEnumerable<Clip> clips){
+  int first=Voices.Count;
+  Voices.AddRange(clips);
+  if(Voices.Count>1 && Mode==VoiceMode.Single)Mode=VoiceMode.Cycle;
+  if(Voices.Count>first)SingleIndex=first;
+ }
+ public void Move(int from,int to){
+  var single=Sound;
+  var clip=Voices[from];Voices.RemoveAt(from);Voices.Insert(to,clip);
+  SingleIndex=Voices.IndexOf(single);
+ }
+ public void Remove(int index){
+  Voices.RemoveAt(index);
+  if(index<SingleIndex)SingleIndex--;
+  Normalize();
  }
 }
 
@@ -24,7 +54,7 @@ public sealed class PadSet {
   if(Pads==null || Pads.Length!=PadKeys.Count)Array.Resize(ref Pads,PadKeys.Count);
   for(int i=0;i<Pads.Length;i++){
    if(Pads[i]==null)Pads[i]=new PadSlot();
-   Pads[i].Volume=Math.Min(100,Math.Max(0,Pads[i].Volume));
+   Pads[i].Normalize();
   }
  }
  public PadSet Copy(string name){
@@ -74,25 +104,54 @@ sealed class PadInput {
  }
 }
 
+// Random/cycle position is runtime state, never part of the saved layout.
 sealed class PadAudio {
  public static readonly byte[] Empty=Wave.Beep();
- readonly Lazy<byte[]>[] sounds;
- public PadAudio(PadSet set,Action<string> report){
-  sounds=set.Pads.Select(slot=>new Lazy<byte[]>(()=>{
-   var clip=slot.Sound;
-   if(clip==null)return Empty;
-   try{return new Wave(clip).Render(clip,slot.Volume);}
+ readonly byte[] beep;
+ readonly PadSet set;
+ readonly Lazy<byte[]>[][] sounds;
+ readonly int[] last=Enumerable.Repeat(-1,PadKeys.Count).ToArray();
+ readonly Random random=new Random();
+ public PadAudio(PadSet set,Action<string> report,int master=100){
+  this.set=set;
+  beep=master==100?Empty:Wave.Beep(master);
+  sounds=set.Pads.Select(slot=>slot.Voices.Select(clip=>new Lazy<byte[]>(()=>{
+   try{return new Wave(clip).Render(clip,slot.Volume,master);}
    catch(Exception e){
     report("Cannot play "+clip.Title+": "+e.Message);
-    return Empty;
+    return beep;
    }
-  })).ToArray();
+  })).ToArray()).ToArray();
  }
- public byte[] this[int i]{get{return sounds[i].Value;}}
+ int Pick(int i){
+  int count=sounds[i].Length;
+  var slot=set.Pads[i];
+  if(count<=1)return 0;
+  if(slot.Mode==VoiceMode.Single)return slot.SingleIndex;
+  if(slot.Mode==VoiceMode.Cycle)return (last[i]+1)%count;
+  if(last[i]<0)return random.Next(count);
+  int next=random.Next(count-1);
+  return next>=last[i]?next+1:next;
+ }
+ public byte[] this[int i]{
+  get{
+   if(sounds[i].Length==0)return beep;
+   last[i]=Pick(i);
+   return sounds[i][last[i]].Value;
+  }
+ }
  public void Preload(Func<bool> stillCurrent){
   ThreadPool.QueueUserWorkItem(delegate{
-   for(int i=0;i<sounds.Length && stillCurrent();i++){
-    var sound=sounds[i].Value;
+   // Warm each active pad before extra variations. Accessing the cache
+   // directly leaves the first cycle position unchanged.
+   for(int pass=0;pass<2;pass++)for(int i=0;i<sounds.Length;i++){
+    var slot=set.Pads[i];
+    int first=slot.Mode==VoiceMode.Single?slot.SingleIndex:0;
+    for(int j=0;j<sounds[i].Length;j++){
+     if(!stillCurrent())return;
+     if((pass==0)!=(j==first) || (pass==1 && slot.Mode==VoiceMode.Single))continue;
+     var rendered=sounds[i][j].Value;
+    }
    }
   });
  }
