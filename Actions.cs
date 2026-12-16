@@ -21,14 +21,41 @@ public class BindingKey {
 }
 public class Settings {
  public bool Enabled=true;
+ public PadMode SamplePad;
+ public PadSet[] SoundSets;
+ public int SelectedSet;
+ [XmlIgnore] public PadSet Bank { get {return SoundSets[SelectedSet];} }
  public BindingKey[] Keys={new BindingKey(),new BindingKey(),new BindingKey()};
  public static readonly string Dir=AppDomain.CurrentDomain.BaseDirectory;
  static string path=Dir+"settings.xml";
  static XmlSerializer xml=new XmlSerializer(typeof(Settings));
+ public static Clip DefaultClip(){
+  bool legacy=!File.Exists(Dir+"fah.wav") && File.Exists(Dir+"chime.wav");
+  return new Clip{Title="FAH!",FileName=legacy?"chime.wav":"fah.wav"};
+ }
+ void InitializePads(){
+  // Only the first load of a pre-pad configuration seeds the starter
+  // set. Previously cleared pads stay empty when settings are reopened.
+  if(SoundSets==null || SoundSets.Length==0){
+   SoundSets=new[]{new PadSet()};
+   for(int i=0;i<3;i++){
+    var key=Keys[i];
+    if(key.Mode==1 && key.Single!=null)
+     SoundSets[0].Pads[7+i]=new PadSlot{Sound=key.Single,Volume=key.Volume}.Copy();
+   }
+  }
+  if(SelectedSet<0 || SelectedSet>=SoundSets.Length)SelectedSet=0;
+  foreach(var set in SoundSets)set.Normalize();
+ }
  public static Settings Load(){
-  if(File.Exists(path))using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))return (Settings)xml.Deserialize(f);
+  if(File.Exists(path))using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
+   var loaded=(Settings)xml.Deserialize(f);
+   loaded.InitializePads();
+   return loaded;
+  }
   var s=new Settings();
-  s.Keys[0].Mode=1;s.Keys[0].Single=new Clip{FileName="fah.wav",Title="FAH!"};
+  s.Keys[0].Mode=1;s.Keys[0].Single=DefaultClip();
+  s.InitializePads();
   return s;
  }
  public void Save(){
@@ -39,6 +66,17 @@ public class Settings {
 }
 public class Wave {
  public byte[] data;
+ Wave(byte[] samples){data=samples;}
+ public static byte[] Beep(){
+  const int n=2646; // 60 ms at 44.1 kHz, with a soft attack and release
+  var pcm=new byte[n*2];
+  for(int i=0;i<n;i++){
+   double envelope=Math.Min(1,i/180.0)*Math.Min(1,(n-i)/900.0);
+   short sample=(short)(2600*envelope*Math.Sin(2*Math.PI*740*i/44100));
+   pcm[i*2]=(byte)sample;pcm[i*2+1]=(byte)(sample>>8);
+  }
+  return new Wave(pcm).Render(new Clip(),100);
+ }
  public int LengthMs {get{return (int)Math.Ceiling(data.Length/88.2);}}
  public Wave(Clip c){
   using(var r=new BinaryReader(File.OpenRead(Path.Combine(Settings.Dir,c.FileName)))){
@@ -66,8 +104,9 @@ public class Wave {
  }
  static SoundPlayer player;
  public static void Stop(){lock(typeof(Wave))if(player!=null){player.Stop();player.Dispose();player=null;}}
- public void Play(Clip c,int volume){
-  lock(typeof(Wave)){Stop();player=new SoundPlayer(new MemoryStream(Render(c,volume)));player.Load();player.Play();}
+ public void Play(Clip c,int volume){Play(Render(c,volume));}
+ public static void Play(byte[] rendered){
+  lock(typeof(Wave)){Stop();player=new SoundPlayer(new MemoryStream(rendered));player.Load();player.Play();}
  }
 }
 class Gesture {
@@ -76,9 +115,12 @@ class Gesture {
  Settings cfg;
  Random random=new Random();
  public Action<int> Test=null;
+ public Action TogglePad;
+ public void Configure(Settings settings){Reset();cfg=settings;}
  public void Reset(){down=waiting=fired=second=false;}
  public int Delay{get{return waiting || (down&&!fired)?10:500;}}
  void Fire(int index){
+  if(index==0 && cfg.SamplePad!=PadMode.Off){TogglePad();return;}
   if(Test!=null){Test(index);return;}
   try{
    var key=cfg.Keys[index];var clip=key.Pick(random);
@@ -96,8 +138,9 @@ class Gesture {
   Tick(now);if(press==down)return;
   down=press;
   if(press){
-   cfg=Settings.Load();pressed=now;second=waiting;waiting=false;fired=!cfg.Enabled;
+   pressed=now;second=waiting;waiting=false;fired=!cfg.Enabled;
    if(fired)return;
+   if(cfg.SamplePad==PadMode.Instant){fired=true;Fire(0);return;}
    if(cfg.Keys[2].Mode==0 && (second || cfg.Keys[1].Mode==0)){fired=true;Fire(second?1:0);}
   }else if(!fired){
    if(second)Fire(1);

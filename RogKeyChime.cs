@@ -7,14 +7,15 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 [assembly: System.Reflection.AssemblyProduct("ROG Key Studio")]
 [assembly: System.Reflection.AssemblyTitle("ROG Key Studio")]
 partial class RogKeyChime {
  static readonly string dir=AppDomain.CurrentDomain.BaseDirectory;
  static readonly string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
  static EventWaitHandle pulse;
+ static PadLink pads;
  static void Log(string message,bool status=false){
   try{
    string line=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+" "+Process.GetCurrentProcess().Id+" "+message;
@@ -46,6 +47,7 @@ partial class RogKeyChime {
      Log("Listener exited "+child.Id);
     }
    }catch(Exception e){Log(e.Message);}
+   finally{pads.State=0;}
    failures=elapsed.Elapsed.TotalSeconds>30?0:Math.Min(5,failures+1);
    Thread.Sleep(500<<failures);
   }
@@ -60,20 +62,16 @@ partial class RogKeyChime {
  static extern bool CancelIoEx(SafeFileHandle h,IntPtr ov);
  [DllImport("kernel32.dll")]
  static extern ulong GetTickCount64();
- static void ReadKeys(SafeFileHandle h,Gesture sound){
+ static void ReadKeys(SafeFileHandle h,PadListener listener){
   using(var ready=new ManualResetEvent(false)){
+   var events=listener.Events(ready);
+   var sound=listener.Gesture;
    IntPtr b=Marshal.AllocHGlobal(256),ov=Marshal.AllocHGlobal(32);
    bool pending=false;
    int n=0;
    try{
     Log("Connected",true);
-#if TEST
-    if(!File.Exists(Path.Combine(dir,"tested"))){
-     File.WriteAllText(Path.Combine(dir,"tested"),"1");
-     Thread.Sleep(Timeout.Infinite);
-    }
-#endif
-    sound.Reset();
+    listener.Configure();
     ulong last=GetTickCount64();
     for(;;){
      pulse.Set();
@@ -91,7 +89,7 @@ partial class RogKeyChime {
       }
      }
      if(pending){
-      if(!ready.WaitOne(sound.Delay))continue;
+      if(!listener.ReadReady(events))continue;
       pending=false;
       if(!GetOverlappedResult(h,ov,out n,true))return;
      }
@@ -102,10 +100,11 @@ partial class RogKeyChime {
    }finally{
     if(pending){CancelIoEx(h,ov);GetOverlappedResult(h,ov,out n,true);}
     Marshal.FreeHGlobal(b);Marshal.FreeHGlobal(ov);
+    listener.Normal(true);
    }
   }
  }
- static void Listen(Gesture sound){
+ static void Listen(PadListener sound){
   using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceClasses\{4d1e55b2-f16f-11cf-88cb-001111000030}")){
    if(key==null)return;
    foreach(string id in key.GetSubKeyNames()){
@@ -128,7 +127,8 @@ partial class RogKeyChime {
     var monitor=new Thread(Watch){IsBackground=true};
     System.Windows.Forms.Application.EnableVisualStyles();
     System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-    using(var ui=new Studio(show)){
+    using(pads=new PadLink(Process.GetCurrentProcess().Id))
+    using(var ui=new Studio(show,pads)){
      monitor.Start();
      if(args.Length>0 || !File.Exists(dir+"settings.xml"))ui.Open();
      System.Windows.Forms.Application.Run();
@@ -142,12 +142,10 @@ partial class RogKeyChime {
   using(var single=new Mutex(true,@"Local\RogKeyChime_1837",out first)){
    if(!first)return;
    using(pulse=EventWaitHandle.OpenExisting(args[1]))
-   using(var parent=Process.GetProcessById(int.Parse(args[2]))){
+   using(var parent=Process.GetProcessById(int.Parse(args[2])))
+   using(pads=new PadLink(parent.Id)){
     new Thread(delegate(){parent.WaitForExit();Environment.Exit(0);}){IsBackground=true}.Start();
-    Settings.Load();
-    var sound=new Gesture();
-    var stop=EventWaitHandle.OpenExisting(@"Local\RogKeyStop1837");
-    new Thread(delegate(){while(true){stop.WaitOne();Wave.Stop();}}){IsBackground=true}.Start();
+    var sound=new PadListener(pads,message=>Log(message),Wave.Play);
     for(;;){
      pulse.Set();
      try{Listen(sound);}
