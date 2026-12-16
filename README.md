@@ -8,13 +8,17 @@ Give the ROG key above numpad **7** a job. One tap plays **FAH!** Assign your ow
 
 The demo uses [Original fah](https://www.myinstants.com/en/instant/original-fah-91906/) from Myinstants. The Windows app ships with a synthesized version.
 
+Follow the [roadmap](https://github.com/parsamahdavi48/ROG-Key-Studio/milestones) for [v1.4 live performance](https://github.com/parsamahdavi48/ROG-Key-Studio/milestone/1) and [v1.5 voice chat](https://github.com/parsamahdavi48/ROG-Key-Studio/milestone/2).
+
 ## Get started
 
 1. Extract the release ZIP on 64-bit Windows with .NET Framework 4.8.
-2. Run **ROG-Key-Studio.exe** with **fah.wav** beside it. For a per-user installation with a Start menu shortcut, run `.\Install.ps1` in PowerShell from the extracted folder instead.
+2. Keep the extracted files together, including **fah.wav**, **NAudio.Core.dll** and **NAudio.Wasapi.dll**. Run **ROG-Key-Studio.exe** or run `.\Install.ps1` in PowerShell for a per-user installation with a Start menu shortcut.
 3. Tap the ROG key. Click the red waveform in the system tray to change an action, then select **Apply**.
 
 The Windows build is unsigned. The original synthesized FAH effect plays offline. For audio imports, install FFmpeg on PATH or put the full path to `ffmpeg.exe` in `converter.txt` beside the app.
+
+When upgrading, exit Studio from the tray menu and back up **settings.xml** and **Sounds**. Extract the new files into your existing portable folder or rerun the installer. Existing keys use Restart. **Tools → Check for updates** checks the latest stable GitHub release. The optional daily check sends a request to GitHub without including your settings or audio. Updates are installed manually.
 
 ## Compatible keyboards
 
@@ -52,7 +56,39 @@ These shortcuts work while Sample Pad is active, including when Studio is in the
 | --- | --- |
 | Ctrl + Numpad 1–9 | Switch to that numbered saved set. Missing sets are ignored. |
 | Ctrl + Numpad 0 | Stop sound and stay in Sample Pad. |
-| Numpad key | Play one voice, replacing the previous sound. Release and tap again to retrigger. |
+| Ctrl + Numpad Enter | Replay the last triggered voice once without changing Shuffle or Cycle. |
+| Numpad key | Play the assigned sound using that pad's playback behavior. |
+
+### Live playback
+
+Select a key, then open the dropdown between **Set options** and **Import folder**. The button shows the selected key's playback behavior. This is independent of which voice is picked.
+
+| Behavior | Key action |
+| --- | --- |
+| Restart | Cut to the new voice. Tap again to restart or select the next voice. |
+| Hold | Play once and stop early if you release the key. |
+| Toggle | Tap to start, then tap again to stop. |
+| Loop | Repeat until stopped. |
+| Hold to loop | Repeat until you release the key. |
+| Overlap | Layer a voice over the current audio, up to 16 voices. |
+
+Triggering a regular pad clears previous layers. Empty keys still give one quiet beep. **Tools → Recently played** lists the last 30 pad voices from this session. **Tools → Find duplicate sounds** compares the audio before trims and groups matching files for review. It never removes files.
+
+**Tools → Floating keypad** controls the screen corner, size, opacity and timeout. By default the overlay appears for four seconds on activation, set changes or pad presses. Pin it while the pad is active or turn it off. Clicks pass through to the application underneath. Exclusive fullscreen applications may hide desktop overlays.
+
+**Tools → Application profiles** associates a program filename such as `Discord.exe` with a saved set. Use **Add or update**, **Done**, then **Apply**. Rules are optional, pause while you have unapplied edits and never enable Sample Pad. Manual switching takes precedence until another app receives focus.
+
+### Record and slice audio
+
+Use **Record** to capture the default computer output or microphone. **Tools → Recorder settings** can enable a global Ctrl + Alt shortcut and select its source. Click **Apply** to activate it. A red recording indicator shows the source and timer. Click it or repeat the shortcut to stop. Recording ends automatically at five minutes or 128 MiB. Capture and processing run locally. Computer audio includes other sounds playing on the selected output.
+
+Review the take, name it and choose trimming, level matching and fades. Save to the library alone or add it directly to a pad. Discarding a take drops its in-memory audio. Saving a take creates a WAV file. Click **Apply** to save assignments and library edits. The recorder and slicer work without FFmpeg.
+
+Click **Slice** and pick a library recording. Studio detects pauses in the full source. Increase the minimum pause to keep nearby phrases together. Lower the dB threshold to include quieter speech. **Detect pauses** recalculates the cuts. Double-click within a clip to split it, drag a boundary or change the millisecond fields, and use **Merge with next** for phrases split too early. Preview and name the clips, uncheck any you want to exclude, then click **Fill pads**. Clips share the original recording and keep separate trims.
+
+### Undo and recovery
+
+Use **Ctrl + Z** and **Ctrl + Y** to undo and redo pending edits. **Apply** or **Revert** starts a fresh edit history. Unsaved changes are stored locally in **studio.draft** after a brief pause. If Studio closes unexpectedly, opening the editor offers to restore them. Recovered changes remain separate from the live settings until you apply them. Audio files are retained when you undo an assignment.
 
 ### Multiple voices on a key
 
@@ -82,13 +118,16 @@ Drop a folder on the keypad or choose **Import folder**. Studio sorts the suppor
 
 ### Appearance
 
-Right-click a key or choose **Pad style** to select a color, a symbol or an image. **Set options → Set icon** adds an icon to the set selector and tray menu. The bar inside a playing key estimates progress from the trimmed clip duration. Use **Theme** to switch between ROG, Dark and Light. **Apply** saves the chosen appearance.
+Right-click a key or choose **Pad style** from the playback dropdown to select a color, a symbol or an image. **Set options → Set icon** adds an icon to the set selector and tray menu. The bar inside a playing key estimates progress from the trimmed clip duration. Use **Theme** to switch between ROG, Dark and Light. **Apply** saves the chosen appearance.
 
 ### Sharing sound packs
 
-**Sound packs → Export this set** saves the displayed set, including unapplied edits, in one `.rogpack` file. It includes each pad's voices, order, playback mode, trims, effects, volume, color and icons. Other sets, gesture actions, library categories, favorites, master volume and theme stay on your PC.
+**Sound packs** exports the displayed set, including unapplied edits, in one `.rogpack` file. It includes each pad's voices, order, playback behavior, effects, volume, color and icons. Other sets, gesture actions, profiles, library categories, favorites, master volume and theme stay on your PC. Studio 1.4 opens 1.3 packs. A set with new playback behaviors needs 1.4 or later.
 
-**Check the audio before sharing.** The pack includes the full converted recordings, including sections hidden by the trim controls. Studio embeds each referenced file once. A pack supports up to 1,024 voices, 64 MiB per audio file and 256 MiB of uncompressed audio in total.
+- **Export trimmed clips only** writes only the samples inside each voice's trim boundaries. Two different cuts of one recording become separate assets. The recipient cannot extend a cut back into the discarded audio.
+- **Export full recordings** includes everything in the source recordings, even sections hidden by trims. Use it when the recipient needs to change the cuts.
+
+Check every voice before sharing. A pack supports up to 1,024 voices, 64 MiB per exported audio file and 256 MiB of uncompressed audio in total.
 
 Choose **Sound packs → Import pack**, drop a pack on Studio or double-click a local pack in File Explorer. The installer registers the file type for your Windows account. With a portable copy, use **Sound packs → Enable double-click opening** once. Import opens a new set for review. Choose **Apply** to keep the set or **Revert** to discard all pending edits. Imported audio stays in the library. Packs open without FFmpeg.
 
@@ -104,15 +143,15 @@ To uninstall, turn off **Start at sign-in**, choose **Exit** in the tray menu, t
 
 ## Build and test
 
-From Windows PowerShell in the repository folder, run the following commands. Tests use a temporary folder and simulated key events.
+From PowerShell in the repository folder, run the following commands. The first build downloads the pinned NAudio 2.4.0 libraries from NuGet and verifies both package and assembly hashes. The [third-party notice](THIRD-PARTY-NOTICES.txt) accompanies the Windows build. Tests use a temporary folder and simulated key events.
 
 ```powershell
 .\build.ps1
 .\test.ps1
-.\test.ps1 -Recovery -Hook -Import
+.\test.ps1 -Recovery -Hook -Import -Audio
 .\ROG-Key-Studio.exe --show
 ```
 
-The standard tests include library filtering, pad styling, themes, sound pack round trips, invalid archive handling and communication between pack openers and Studio. The extra tests simulate a frozen listener, briefly check keyboard hook registration in pass-through mode and exercise file and folder imports with FFmpeg. The test script prints the temporary folder containing editor screenshots.
+The standard tests include playback mixing, simulated capture formats, slicing, undo, recovery drafts, profiles, library filtering, themes, pack privacy and invalid archives. Extra tests simulate a frozen listener, check keyboard hook registration in pass-through mode and exercise file and folder imports with FFmpeg. **-Audio** tests the Windows playback endpoint with silence. No microphone or desktop recording is started by the tests. The test script prints the temporary folder containing editor screenshots.
 
 Independent project. ASUS and ROG are trademarks of their respective owners.

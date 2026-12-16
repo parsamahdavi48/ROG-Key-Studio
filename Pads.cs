@@ -6,8 +6,10 @@ using System.Threading;
 public enum PadMode { Off, Instant, Gestures }
 
 public enum VoiceMode { Single, Shuffle, Cycle }
+public enum PlayAction { Restart, Hold, Toggle, Loop, HoldLoop, Overlap }
 
 public sealed class PadSlot {
+ public PlayAction Action;
  public int Tint=-1;
  public string Artwork="";
  public int Volume=100;
@@ -28,7 +30,7 @@ public sealed class PadSlot {
   Volume=Math.Min(100,Math.Max(0,Volume));
  }
  public PadSlot Copy(){
-  return new PadSlot{Tint=Tint,Artwork=Artwork,Volume=Volume,Mode=Mode,SingleIndex=SingleIndex,Voices=Voices.Select(c=>c.Copy()).ToList()};
+  return new PadSlot{Action=Action,Tint=Tint,Artwork=Artwork,Volume=Volume,Mode=Mode,SingleIndex=SingleIndex,Voices=Voices.Select(c=>c.Copy()).ToList()};
  }
  public void Add(IEnumerable<Clip> clips){
   int first=Voices.Count;
@@ -126,6 +128,8 @@ sealed class PadAudio {
    }
   })).ToArray()).ToArray();
  }
+ public int Last(int i){return last[i];}
+ public bool IsFallback(byte[] buffer){return buffer==beep;}
  int Pick(int i){
   int count=sounds[i].Length;
   var slot=set.Pads[i];

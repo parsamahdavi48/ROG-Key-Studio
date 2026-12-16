@@ -1,4 +1,8 @@
 *.exe
+NAudio.*.dll
+*.draft
+*.pending
+*.nupkg
 *.pdb
 *.log
 *.lnk

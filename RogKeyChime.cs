@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
 [assembly: System.Reflection.AssemblyProduct("ROG Key Studio")]
 [assembly: System.Reflection.AssemblyTitle("ROG Key Studio")]
 partial class RogKeyChime {
@@ -158,8 +158,8 @@ partial class RogKeyChime {
    using(var parent=Process.GetProcessById(int.Parse(args[2])))
    using(pads=new PadLink(parent.Id)){
     new Thread(delegate(){parent.WaitForExit();Environment.Exit(0);}){IsBackground=true}.Start();
-    Wave.Stopped=pads.EndPlayback;
-    var sound=new PadListener(pads,message=>Log(message),Wave.Play);
+    var sound=new PadListener(pads,message=>Log(message),null);
+    Wave.Stopped=sound.StopVoices;
     for(;;){
      pulse.Set();
      try{Listen(sound);}

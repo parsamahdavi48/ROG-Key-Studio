@@ -58,7 +58,7 @@ static class SoundPack {
   int len=(int)Math.Ceiling((bytes-44)/88.2);
   Require(voice.Start<len && voice.End<=len,"A voice is trimmed outside its audio.");
  }
- public static void Export(PadSet source,string path){
+ public static void Export(PadSet source,string path,bool trimmedOnly=false){
   Require(IsPack(path),"Choose a .rogpack filename.");
   var set=source.Copy(source.Name);Validate(set);
   string temp=path+"."+Guid.NewGuid().ToString("N")+".new";
@@ -67,24 +67,31 @@ static class SoundPack {
    using(var zip=new ZipArchive(stream,ZipArchiveMode.Create)){
     long total=0;
     int nextAsset=0;
-    foreach(var group in Voices(set).GroupBy(c=>c.FileName,StringComparer.OrdinalIgnoreCase).ToArray()){
-     string file=group.Key;
+    var groups=Voices(set).GroupBy(c=>new{Path=c.FileName.ToUpperInvariant(),Start=trimmedOnly?c.Start:0,End=trimmedOnly?c.End:0}).ToArray();
+    foreach(var group in groups){
+     string file=group.First().FileName;
      string name=AssetName(nextAsset++);
      Require(file=="fah.wav" || file=="chime.wav" ||
        (String.Equals(Path.GetDirectoryName(file),"Sounds",StringComparison.OrdinalIgnoreCase) &&
        String.Equals(Path.GetExtension(file),".wav",StringComparison.OrdinalIgnoreCase)),"Export only supports local Studio audio.");
      var info=new FileInfo(Path.Combine(Settings.Dir,file));
      Require(info.Exists,"Missing audio. Replace the missing sound before exporting.");
-     Require(info.Length<=MaxClip && (info.Attributes&FileAttributes.ReparsePoint)==0,"Use a local sound smaller than 64 MB.");
+     Require(info.Length<=(trimmedOnly?2*MaxClip:MaxClip) && (info.Attributes&FileAttributes.ReparsePoint)==0,"Use a local sound up to 64 MB, or up to 128 MB when exporting trimmed clips.");
      // Rebuild the WAV header to avoid carrying tags and original file paths.
-     byte[] canonical=new Wave(group.First()).Render(new Clip(),100);
+     var original=new Wave(group.First());
+     foreach(var clip in group)ValidateTrim(clip,original.data.Length+44);
+     byte[] canonical=original.Render(new Clip{Start=group.Key.Start,End=group.Key.End},100);
+     Require(canonical.Length<=MaxClip,"Each exported sound must be 64 MB or smaller.");
      total+=canonical.Length;
      Require(total<=MaxTotal,"The pack exceeds 256 MB of uncompressed audio.");
      Write(zip,name,canonical);
-     foreach(var clip in group){ValidateTrim(clip,canonical.Length);clip.FileName=name;}
+     foreach(var clip in group){
+      if(trimmedOnly){clip.Start=0;clip.End=0;}
+      clip.FileName=name;
+     }
     }
     using(var meta=new MemoryStream()){
-     serializer.Serialize(meta,new PackManifest{Version=1,Set=set});
+     serializer.Serialize(meta,new PackManifest{Version=set.Pads.Any(p=>p.Action!=PlayAction.Restart)?2:1,Set=set});
      Require(meta.Length<=MaxXml,"The sound set description is too large.");
      Write(zip,"set.xml",meta.ToArray());
     }
@@ -113,7 +120,7 @@ static class SoundPack {
     PackManifest manifest;
     var options=new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=MaxXml};
     using(var reader=XmlReader.Create(new MemoryStream(meta),options))manifest=(PackManifest)serializer.Deserialize(reader);
-    Require(manifest!=null && manifest.Version==1,"Unsupported sound pack version.");
+    Require(manifest!=null && (manifest.Version==1 || manifest.Version==2),"Unsupported sound pack version.");
     var set=manifest.Set;Validate(set);
     var files=Voices(set).GroupBy(c=>c.FileName,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.ToArray());
     Require(zip.Entries.Count==files.Count+1,"Unexpected or duplicate pack entries.");

@@ -8,13 +8,13 @@ using System.Windows.Forms;
 
 // One session per tray process. Only pad feedback and state cross the process
 // boundary. Commands wake the HID reader even while an overlapped read is pending.
-sealed class PadLink : IDisposable {
+sealed partial class PadLink : IDisposable {
  readonly MemoryMappedFile map;
  readonly MemoryMappedViewAccessor view;
  public readonly EventWaitHandle Reload,Normal,Stop;
  public PadLink(int parent){
   string prefix=@"Local\RogKeyPad_"+parent+"_";
-  map=MemoryMappedFile.CreateOrOpen(prefix+"display",4*(PadKeys.Count+8));
+  map=MemoryMappedFile.CreateOrOpen(prefix+"display",SharedSize);
   view=map.CreateViewAccessor();
   Reload=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"reload");
   Normal=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"normal");
@@ -44,18 +44,16 @@ sealed class PadLink : IDisposable {
  public void StopPreview(){view.Write(StopOffset,unchecked(Stops+1));}
  const int PlayingOffset=StopOffset+4;
  public void BeginPlayback(int bank,int pad,int duration){
-  EndPlayback();
-  view.Write(PlayingOffset+4,bank);
-  view.Write(PlayingOffset+8,Environment.TickCount);
-  view.Write(PlayingOffset+12,duration);
-  view.Write(PlayingOffset,pad+1);
+  EndPlayback();StartTrack(bank,pad,duration,false);
  }
- public void EndPlayback(){view.Write(PlayingOffset,0);}
+ public void EndPlayback(){for(int i=0;i<PadKeys.Count;i++)ClearTrack(i);}
  public int Playing(int bank,out int elapsed,out int duration){
-  int pad=view.ReadInt32(PlayingOffset)-1;
-  elapsed=unchecked(Environment.TickCount-view.ReadInt32(PlayingOffset+8));
-  duration=view.ReadInt32(PlayingOffset+12);
-  return view.ReadInt32(PlayingOffset+4)==bank && elapsed>=0 && elapsed<duration?pad:-1;
+  duration=0;elapsed=-1;
+  for(int i=0;i<PadKeys.Count;i++){
+   elapsed=Progress(bank,i,out duration);
+   if(elapsed>=0)return i;
+  }
+  return -1;
  }
  public void Dispose(){
   Reload.Dispose();Normal.Dispose();Stop.Dispose();view.Dispose();map.Dispose();
@@ -64,8 +62,8 @@ sealed class PadLink : IDisposable {
 
 struct PadCommand {
  public readonly int Key;
- public readonly bool Shortcut;
- public PadCommand(int key,bool ctrl){Key=key;Shortcut=ctrl && key>=0 && key<=9;}
+ public readonly bool Shortcut,Up,Replay;
+ public PadCommand(int key,bool ctrl,bool up=false){Key=key;Up=up;Shortcut=ctrl && key>=0 && key<=9;Replay=ctrl && key==15;}
 }
 
 // All hook operations, including removal, run on one dedicated message loop.
@@ -105,7 +103,7 @@ sealed partial class PadKeyboard {
    int index=PadKeys.FromScan(key.scan,(key.flags&Extended)!=0);
    bool hit;
    if(input.Handle(index,(key.flags&KeyUp)!=0,out hit)){
-    if(hit)onHit(new PadCommand(index,controls!=0 && (key.flags&32)==0));
+    if(hit || (key.flags&KeyUp)!=0)onHit(new PadCommand(index,controls!=0 && (key.flags&32)==0,!hit));
     if(!input.Active && input.Held==0)Remove();
     return (IntPtr)1;
    }
@@ -172,6 +170,7 @@ sealed partial class PadListener {
   Gesture.TogglePad=Toggle;
  }
  public void Configure(){
+  if(revision!=link.Revision)lastVoice=null;
   revision=link.Revision;
   settings=Settings.Load();
   Gesture.Configure(settings);
@@ -192,7 +191,7 @@ sealed partial class PadListener {
   int index=number-1;
   if(index>=settings.SoundSets.Length || index==settings.SelectedSet)return;
   // Do not drain the queue. The next press may already be waiting.
-  Wave.Stop();link.StopPreview();
+  Wave.Stop();StopVoices();link.StopPreview();
   if(index<0)return;
   LoadBank(index);
   link.Switched(revision,index);
@@ -200,7 +199,7 @@ sealed partial class PadListener {
  public void Normal(bool disconnected=false){
   keyboard.SetActive(false,disconnected);
   link.State=0;
-  if(disconnected)audio=null;
+  if(disconnected){audio=null;ReleaseOutput();}
   Stop();
   Gesture.Reset();
  }
@@ -216,12 +215,13 @@ sealed partial class PadListener {
  void Stop(){
   PadCommand unused;
   while(pending.TryDequeue(out unused)){}
-  Wave.Stop();
+  Wave.Stop();StopVoices();
  }
  public WaitHandle[] Events(WaitHandle ready){
   return new WaitHandle[]{link.Reload,link.Normal,link.Stop,ready,hit};
  }
  public bool ReadReady(WaitHandle[] events){
+  MaintainOutput();
   switch(WaitHandle.WaitAny(events,Gesture.Delay)){
    case 0:Configure();break;
    case 1:Normal();break;
@@ -231,13 +231,7 @@ sealed partial class PadListener {
     PadCommand command;
     while(pending.TryDequeue(out command)){
      if(link.State!=1 || audio==null)continue;
-     int i=command.Key;
-     if(command.Shortcut){Shortcut(i);continue;}
-     link.Flash(i);
-     try{
-      var rendered=audio[i];play(rendered);
-      link.BeginPlayback(settings.SelectedSet,i,Wave.Duration(rendered));
-     }
+     try{Dispatch(command);}
      catch(Exception e){log("Pad playback: "+e.Message);}
     }
     break;

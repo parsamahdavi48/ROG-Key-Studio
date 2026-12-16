@@ -58,6 +58,8 @@ partial class Studio {
   };
  }
  void RefreshLive(Settings applied){
+  liveSettings=Settings.Restore(applied.Snapshot());
+  if(overlay!=null){overlay.Dispose();overlay=null;}
   liveIndex=applied.SelectedSet;
   liveName=(liveIndex+1)+" · "+applied.Bank.Name;
   var previous=padIcon;padIcon=MakePadIcon(liveIndex+1);
@@ -83,7 +85,7 @@ partial class Studio {
   if(!hotkey)pads.SettingsChanged();
   RefreshLive(saved);
   // Tray commands always use the saved sets. A dirty editor remains a draft.
-  if(!dirty){s=saved;voiceIndex=Slot.SingleIndex;Draw();}
+  if(!dirty){s=saved;voiceIndex=Slot.SingleIndex;Draw();ResetHistory();}
   else note.Text="Live set changed. Apply to use your edited set instead.";
  }
  void ShowLiveState(int value){
@@ -98,6 +100,7 @@ partial class Studio {
   if(rogTile!=null && !rogTile.IsDisposed)StyleRog();
  }
  void PollPads(){
+  PollStudio();
   PollPackRequests();
   if(lastStops!=pads.Stops){lastStops=pads.Stops;Wave.Stop();}
   int requested=pads.RequestedBank;
@@ -114,13 +117,13 @@ partial class Studio {
    if(value==0 && lastState==1)Wave.Stop();
    ShowLiveState(value);
   }
-  int interval=(value==1 || previewId>=0) && Visible && IsPad?33:value==1?80:150;
+  int interval=((value==1 || previewId>=0) && Visible && IsPad) || (overlay!=null && overlay.Visible)?33:value==1?80:150;
   if(poll.Interval!=interval)poll.Interval=interval;
   long now=DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;
   if(Visible && now>=statusDue){Status();statusDue=now+600;}
   if(value!=1 && !IsPad)return;
-  int elapsed,duration;
-  int playing=pads.Playing(s.SelectedSet,out elapsed,out duration);
+  int elapsed=0,duration=0;
+  int playing=-1;
   if(previewId>=0){
    elapsed=unchecked(Environment.TickCount-previewStarted);duration=previewDuration;
    if(elapsed>=duration || elapsed<0)previewId=-1;
@@ -134,7 +137,9 @@ partial class Studio {
    if(!Visible || !IsPad || tiles[i]==null || tiles[i].IsDisposed)continue;
    if(pressed)tiles[i].LitUntil=now+165;
    tiles[i].Lit=value==1 && now<tiles[i].LitUntil;
-   tiles[i].Playback(i==playing?elapsed:-1,duration);
+   int d=duration;
+   int ms=playing>=0?(playing==i?elapsed:-1):value==1?pads.Progress(s.SelectedSet,i,out d):-1;
+   tiles[i].Playback(ms,d);
   }
  }
 
@@ -165,7 +170,8 @@ partial class Studio {
    menu.Items.Add(new ToolStripSeparator());
    MenuAction(menu,"Delete set…",RemoveSet,s.SoundSets.Length>1);
   }));
-  B(body,"Pad style…",415,0,108,35,()=>EditAppearance(false));
+  padOptions=B(body,"Pad  ▾",415,0,108,35,()=>ShowMenu(padOptions,PadActions));
+  padOptions.Font=F(9,true);
   B(body,"Import folder…",531,0,132,35,ChooseFolder);
   Button packs=null;
   packs=B(body,"Sound packs  ▾",671,0,145,35,()=>ShowMenu(packs,PackMenu));
@@ -238,14 +244,17 @@ partial class Studio {
   padIndex=id;voiceIndex=Slot.SingleIndex;
   if(libraryOpen){UpdateTiles();assignSound.Text=AssignCaption();}else DrawDetails();
  }
+ Button padOptions;
  void UpdateTiles(){
+  padOptions.Text=Behaviors[(int)Slot.Action]+"  ▾";
+  padTips.SetToolTip(padOptions,"Numpad "+PadKeys.Labels[padIndex]+" playback and style");
   for(int i=0;i<tiles.Length;i++){
    var pad=s.Bank.Pads[i];
    Clip c=pad.Mode==VoiceMode.Single?pad.Sound:pad.Voices.FirstOrDefault();
    string text=c==null?"Empty":String.IsNullOrWhiteSpace(c.Title)?"Untitled":c.Title;
    string badge=pad.Voices.Count>1?"×"+pad.Voices.Count:"";
    tiles[i].Describe(text,c!=null,i==padIndex,badge);StyleTile(tiles[i],pad);
-   string hint=c==null?"Empty · Soft beep":pad.Mode+"  ·  "+pad.Voices.Count+"\n"+
+   string hint=c==null?"Empty · Soft beep":Behaviors[(int)pad.Action]+"  ·  "+pad.Mode+"  ·  "+pad.Voices.Count+"\n"+
     String.Join("\n",pad.Voices.Take(10).Select((clip,n)=>(n+1)+". "+clip.Title))+(pad.Voices.Count>10?"\n…":"");
    padTips.SetToolTip(tiles[i],hint);
   }
@@ -299,7 +308,7 @@ partial class Studio {
   B(detail,"↓",278,41,37,31,()=>MoveVoice(1)).Enabled=voiceIndex<slot.Voices.Count-1;
   B(detail,"+ Add",322,41,90,31,Import);
   var name=Add(detail,new TextBox{Text=current.Title,MaxLength=80,BorderStyle=BorderStyle.FixedSingle,BackColor=tile,ForeColor=white,Font=F(11),AccessibleName="Sound name"},0,84,228,30);
-  name.TextChanged+=(o,e)=>{current.Title=name.Text;voices.Invalidate();UpdateTiles();Change();};
+  name.TextChanged+=(o,e)=>{current.Title=name.Text;voices.Invalidate();UpdateTiles();Change("title "+current.FileName);};
   B(detail,"Replace",235,81,80,31,()=>ChooseAudio(true));
   B(detail,"Remove",322,81,90,31,()=>{
    slot.Remove(voiceIndex);Change();DrawDetails();
@@ -335,7 +344,10 @@ partial class Studio {
    string value=name.Text.Trim();
    if(value.Length==0 || s.SoundSets.Any(bank=>(!rename || bank!=s.Bank) && String.Equals(bank.Name,value,StringComparison.OrdinalIgnoreCase)))
     throw new Exception("Enter a unique name for this sound set.");
-   if(rename)s.Bank.Name=value;
+   if(rename){
+    foreach(var rule in s.Profiles.Where(r=>r.Set==s.Bank.Name))rule.Set=value;
+    s.Bank.Name=value;
+   }
    else{
     var bank=duplicate?s.Bank.Copy(value):new PadSet{Name=value};
     s.SoundSets=s.SoundSets.Concat(new[]{bank}).ToArray();
@@ -346,6 +358,7 @@ partial class Studio {
  }
  void RemoveSet(){
   if(s.SoundSets.Length<=1 || MessageBox.Show(this,"Delete “"+s.Bank.Name+"” and its assignments? Audio files will be kept.","Delete sound set",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+  s.Profiles.RemoveAll(r=>r.Set==s.Bank.Name);
   s.SoundSets=s.SoundSets.Where(set=>set!=s.Bank).ToArray();
   s.SelectedSet=Math.Min(s.SoundSets.Length-1,s.SelectedSet);voiceIndex=Slot.SingleIndex;
   Change();Draw();

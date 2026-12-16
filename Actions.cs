@@ -21,7 +21,7 @@ public class BindingKey {
   return Mode==1?Single:Mode==2 && Items.Count>0?Items[r.Next(Items.Count)]:null;
  }
 }
-public class Settings {
+public partial class Settings {
  public bool Enabled=true;
  public StudioTheme Theme;
  public List<LibrarySound> Library=new List<LibrarySound>();

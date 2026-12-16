@@ -104,10 +104,14 @@ partial class Studio {
   });
  }
  Form EditorDialog(string caption,int w,int h){
-  return new Form{Text=caption,Font=Font,BackColor=bg,ForeColor=white,ShowInTaskbar=false,
+  var dialog=new Form{Text=caption,Font=Font,BackColor=bg,ForeColor=white,ShowInTaskbar=false,
    FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,
-   StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(w,h)};
+   AutoScaleMode=AutoScaleMode.None,StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(w,h)};
+  dialog.Load+=(o,e)=>dialog.ClientSize=new Size(w,h);
+  PrepareDialog(dialog);
+  return dialog;
  }
+ partial void PrepareDialog(Form dialog);
  void ConfirmButtons(Form dialog){
   int x=dialog.ClientSize.Width-142,y=dialog.ClientSize.Height-54;
   var accept=B(dialog,"Done",x,y,124,36,()=>dialog.DialogResult=DialogResult.OK);

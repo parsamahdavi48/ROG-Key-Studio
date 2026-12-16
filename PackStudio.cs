@@ -83,7 +83,8 @@ partial class Studio {
   MenuAction(menu,"Import pack…",()=>{
    using(var d=new OpenFileDialog{Filter="ROG sound packs|*.rogpack"})if(d.ShowDialog(this)==DialogResult.OK)OpenPack(d.FileName);
   });
-  MenuAction(menu,"Export this set…",SavePack);
+  MenuAction(menu,"Export trimmed clips only…",()=>SavePack(true));
+  MenuAction(menu,"Export full recordings…",()=>SavePack(false));
   menu.Items.Add(new ToolStripSeparator());
   MenuAction(menu,"Enable double-click opening",()=>{PackShell.Register();note.Text="Studio can now open .rogpack files from Explorer.";});
  }
@@ -91,13 +92,13 @@ partial class Studio {
   string path;
   if(Enabled && !exiting && PackShell.Inbox.Next(out path)){Open();Safe(()=>OpenPack(path));}
  }
- void SavePack(){
+ void SavePack(bool trimmedOnly){
   var bank=s.Bank.Copy(s.Bank.Name);
   string label=new string(bank.Name.Select(ch=>Path.GetInvalidFileNameChars().Contains(ch)?'_':ch).ToArray());
-  using(var d=new SaveFileDialog{Title="Export set with full audio, including trimmed sections",Filter="ROG sound packs|*.rogpack",DefaultExt="rogpack",AddExtension=true,FileName=label+".rogpack",OverwritePrompt=true}){
+  using(var d=new SaveFileDialog{Title=trimmedOnly?"Export just the audio inside each trim":"Export set with full audio, including trimmed sections",Filter="ROG sound packs|*.rogpack",DefaultExt="rogpack",AddExtension=true,FileName=label+".rogpack",OverwritePrompt=true}){
    if(d.ShowDialog(this)!=DialogResult.OK)return;
    string path=d.FileName;
-   RunPack("Exporting sound pack…",()=>{SoundPack.Export(bank,path);return null;});
+   RunPack("Exporting sound pack…",()=>{SoundPack.Export(bank,path,trimmedOnly);return null;});
   }
  }
  void OpenPack(string path){

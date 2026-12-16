@@ -73,10 +73,11 @@ partial class Studio:Form {
   master=Add(side,new TrackBar{Maximum=100,LargeChange=5,TickStyle=TickStyle.None,BackColor=rail,AccessibleName="Master volume"},13,632,208,34);
   master.ValueChanged+=(o,e)=>{
    if(syncing)return;
-   s.MasterVolume=master.Value;UpdateMasterLabel();Change();
+   s.MasterVolume=master.Value;UpdateMasterLabel();Change("master");
   };
-  title=L(this,"",262,14,475,45,22,white,true);tip=L(this,"",264,60,816,26,10,dim);
-  liveLabel=L(this,"",742,20,338,36,10,dim,true);liveLabel.TextAlign=ContentAlignment.MiddleRight;
+  title=L(this,"",262,14,235,45,21,white,true);tip=L(this,"",264,60,816,26,10,dim);
+  liveLabel=L(this,"",812,20,268,36,10,dim,true);liveLabel.TextAlign=ContentAlignment.MiddleRight;
+  SetupTools();
   for(int i=0;i<4;i++){int j=i;kind[i]=B(this,modes[i],264+i*206,96,198,39,()=>{
    if(IsPad)s.SamplePad=(PadMode)j;else key.Mode=j;
    selected=0;Change();Draw();
@@ -94,26 +95,30 @@ partial class Studio:Form {
   trimImports.CheckedChanged+=imports;matchImports.CheckedChanged+=imports;fadeImports.CheckedChanged+=imports;
   SyncAudio();
   Add(this,new Panel{BackColor=tile},264,615,816,1);
-  note=L(this,"",264,626,540,44,9,dim);
-  B(this,"Revert",842,628,92,40,()=>{s=Settings.Load();dirty=false;selected=0;SyncAudio();RefreshTheme();});
+  note=L(this,"",264,626,396,44,9,dim);
+  SetupHistory();
+  B(this,"Revert",842,628,92,40,Revert);
   applyButton=B(this,"Apply",946,628,134,40,Apply);Primary(applyButton);
   EnableDrops(this);EnableDrops(body);
   var menu=new ContextMenuStrip();
   menu.Items.Add("Open ROG Key Studio",null,(o,e)=>Open());
   AddPadMenu(menu);
+  AddRecordingMenu(menu);
   menu.Items.Add("Stop sound",null,(o,e)=>StopSound());
-  menu.Items.Add("Exit",null,(o,e)=>{if(Confirm()){exiting=true;tray.Visible=false;Application.Exit();}});
+  menu.Items.Add("Exit",null,(o,e)=>{if(Confirm()){if(dirty)ClearDraft();exiting=true;tray.Visible=false;Application.Exit();}});
   tray=new NotifyIcon{Icon=Icon,Text=Text,Visible=true,ContextMenuStrip=menu};
   tray.MouseClick+=(o,e)=>{if(e.Button==MouseButtons.Left)Open();};
   RefreshLive(s);
   poll=new System.Windows.Forms.Timer{Interval=150};poll.Tick+=(o,e)=>{if(request.WaitOne(0))Open();PollPads();};poll.Start();
   FormClosing+=(o,e)=>{if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Wave.Stop();Hide();}};
-  Draw();Status();
+  Draw();Status();ResetHistory();
+  if(!TestMode){EnsureWindowHandle();SyncRecorderKey();ScheduleUpdate();}
   SystemEvents.PowerModeChanged+=PowerChanged;
  }
  CheckBox Option(Control host,string label,int x,int y,int width){
   return Add(host,new CheckBox{Text=label,Font=F(10),ForeColor=white,Cursor=Cursors.Hand},x,y,width,29);
  }
+ void EnsureWindowHandle(){if(!IsHandleCreated)CreateHandle();}
  void UpdateMasterLabel(){masterLabel.Text="Master volume       "+s.MasterVolume+"%";}
  void SyncAudio(){
   syncing=true;
@@ -123,7 +128,7 @@ partial class Studio:Form {
  }
  void PowerChanged(object sender,PowerModeChangedEventArgs e){
   if(e.Mode==PowerModes.Suspend || e.Mode==PowerModes.Resume){
-   Wave.Stop();pads.Normal.Set();
+   Wave.Stop();pads.Normal.Set();StopRecording();
   }
  }
  void StopSound(){Wave.Stop();pads.Stop.Set();}
@@ -136,15 +141,20 @@ partial class Studio:Form {
    state.ForeColor=active&&online?positive:dim;
   }catch{}
  }
- public void Open(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Status();}
+ public void Open(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Status();RecoverDraft();}
  protected override void Dispose(bool disposing){
   if(disposing && tray!=null){
+   if(dirty && !exiting)SaveDraft();
+   draftTimer.Dispose();DisposeRecording();if(overlay!=null)overlay.Dispose();
    SystemEvents.PowerModeChanged-=PowerChanged;
    Wave.Stopped=null;tray.ContextMenuStrip.Dispose();tray.Dispose();padIcon.Dispose();padTips.Dispose();poll.Dispose();Wave.Stop();tray=null;
   }
   base.Dispose(disposing);
  }
- bool Confirm(){return !dirty || MessageBox.Show(this,"Discard unapplied changes and exit?","ROG Key Studio",MessageBoxButtons.YesNo)==DialogResult.Yes;}
+ bool Confirm(){
+  if(capture!=null || reviewing || !Enabled){Open();return false;}
+  return !dirty || MessageBox.Show(this,"Discard unapplied changes and exit?","ROG Key Studio",MessageBoxButtons.YesNo)==DialogResult.Yes;
+ }
  void ToggleStart(){
   if(File.Exists(startup))File.Move(startup,parked);
   else if(File.Exists(parked))File.Move(parked,startup);
@@ -183,13 +193,14 @@ partial class Studio:Form {
   else if(s.SamplePad==PadMode.Instant || (index==0 && s.SamplePad==PadMode.Gestures))
    tip.Text="This action is saved. Turn off Sample Pad to use it with the ROG key.";
  }
- void Change(){dirty=true;RefreshLabels();}
  void Apply(){
   for(int i=0;i<3;i++){
    var a=s.Keys[i];
    if((a.Mode==1&&a.Single==null)||(a.Mode==2&&a.Items.Count==0)||(a.Mode==3&&!File.Exists(a.Target)))throw new Exception("Choose a file or turn off "+names[i].ToLower()+".");
   }
   s.Save();active=s.Enabled;dirty=false;RefreshLive(s);pads.SettingsChanged();RefreshLabels();Status();
+  ClearDraft();ResetHistory();lastApp=0;
+  if(!TestMode){SyncRecorderKey();ScheduleUpdate();}
   if(!s.Enabled)StopSound();
  }
  void Draw(){
@@ -285,7 +296,7 @@ partial class Studio:Form {
   EventHandler update=(o,e)=>{
    a.Maximum=b.Value-0.001m;b.Minimum=a.Value+0.001m;
    current.Start=(int)(a.Value*1000);current.End=b.Value==len/1000m?0:(int)(b.Value*1000);
-   graph.Invalidate();Change();
+   graph.Invalidate();Change("trim "+current.FileName);
   };
   a.ValueChanged+=update;b.ValueChanged+=update;
   bool leftEdge=false;
@@ -300,7 +311,7 @@ partial class Studio:Form {
   int vy=y+(compact?39:48),py=vy+(compact?82:0);
   var vol=L(host,(compact?"Pad   ":"Volume   ")+Volume+"%",0,vy,123,38,10,white,true);
   var slider=Add(host,new TrackBar{Minimum=0,Maximum=100,TickStyle=TickStyle.None,Value=Volume,BackColor=bg,SmallChange=1,LargeChange=5},118,vy+6,compact?w-118:340,34);
-  slider.ValueChanged+=(o,e)=>{Volume=slider.Value;vol.Text=(compact?"Pad   ":"Volume   ")+Volume+"%";Change();};
+  slider.ValueChanged+=(o,e)=>{Volume=slider.Value;vol.Text=(compact?"Pad   ":"Volume   ")+Volume+"%";Change("volume "+index+" "+padIndex);};
   B(host,"Preview",compact?0:w-258,py,compact?210:125,38,Preview);
   B(host,"Stop",compact?220:w-121,py,compact?w-220:121,38,StopSound);
   int options=compact?vy+39:344;

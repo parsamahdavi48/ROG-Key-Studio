@@ -179,6 +179,7 @@ class Tests {
  [STAThread] static int Main(string[] args){
   try{
    if(args.Length==3 && args[0]=="--listen"){RogKeyChime.TestWorker(args);return 0;}
+   Studio.TestMode=true;
    Application.EnableVisualStyles();
    if(args.Contains("--preview")){
     Studio.TestPanel(true);return 0;
@@ -186,6 +187,8 @@ class Tests {
    if(!Path.GetFileName(Settings.Dir.TrimEnd(Path.DirectorySeparatorChar)).StartsWith("RogKeyTests-"))throw new Exception("Run test.ps1 in an isolated directory.");
    TestGestures();TestKeys();TestSettings();TestSmartAudio();TestVoices();
    LibraryTests.Run();
+   LiveTests.Run(args.Contains("--audio"));
+   PadListener.TestActions();
    Studio.TestPanel(false,args.Contains("--import"));
    PadListener.TestRouting(args.Contains("--hook"));
    if(args.Contains("--recovery"))RogKeyChime.TestRecovery();
@@ -252,6 +255,7 @@ partial class Studio {
     Console.WriteLine("Passed: multi-file import through FFmpeg, editor playback modes, master and reorder");
    }
    ui.TestLibrary(import);
+   ui.TestLiveEditor();
    Console.WriteLine("Passed: editor, apply, tray set switch, draft preservation, pad feedback and return command");
   }
  }

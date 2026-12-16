@@ -6,7 +6,7 @@ if (Get-Process -Name 'ROG-Key-Studio','RogKeyChime' -ErrorAction SilentlyContin
 }
 if ([IO.Path]::GetFullPath($PSScriptRoot) -ne $dir) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    foreach ($file in 'ROG-Key-Studio.exe','fah.wav') {
+    foreach ($file in 'ROG-Key-Studio.exe','fah.wav','NAudio.Core.dll','NAudio.Wasapi.dll','THIRD-PARTY-NOTICES.txt') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $dir -Force
     }
 }
