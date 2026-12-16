@@ -5,6 +5,7 @@
 *.xml
 *.new
 *.wav
+*.rogpack
 !fah.wav
 Sounds/
 status.txt

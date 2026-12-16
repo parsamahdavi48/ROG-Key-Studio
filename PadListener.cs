@@ -14,7 +14,7 @@ sealed class PadLink : IDisposable {
  public readonly EventWaitHandle Reload,Normal,Stop;
  public PadLink(int parent){
   string prefix=@"Local\RogKeyPad_"+parent+"_";
-  map=MemoryMappedFile.CreateOrOpen(prefix+"display",4*(PadKeys.Count+4));
+  map=MemoryMappedFile.CreateOrOpen(prefix+"display",4*(PadKeys.Count+8));
   view=map.CreateViewAccessor();
   Reload=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"reload");
   Normal=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"normal");
@@ -42,6 +42,21 @@ sealed class PadLink : IDisposable {
  }
  public int Stops {get{return view.ReadInt32(StopOffset);}}
  public void StopPreview(){view.Write(StopOffset,unchecked(Stops+1));}
+ const int PlayingOffset=StopOffset+4;
+ public void BeginPlayback(int bank,int pad,int duration){
+  EndPlayback();
+  view.Write(PlayingOffset+4,bank);
+  view.Write(PlayingOffset+8,Environment.TickCount);
+  view.Write(PlayingOffset+12,duration);
+  view.Write(PlayingOffset,pad+1);
+ }
+ public void EndPlayback(){view.Write(PlayingOffset,0);}
+ public int Playing(int bank,out int elapsed,out int duration){
+  int pad=view.ReadInt32(PlayingOffset)-1;
+  elapsed=unchecked(Environment.TickCount-view.ReadInt32(PlayingOffset+8));
+  duration=view.ReadInt32(PlayingOffset+12);
+  return view.ReadInt32(PlayingOffset+4)==bank && elapsed>=0 && elapsed<duration?pad:-1;
+ }
  public void Dispose(){
   Reload.Dispose();Normal.Dispose();Stop.Dispose();view.Dispose();map.Dispose();
  }
@@ -219,7 +234,10 @@ sealed partial class PadListener {
      int i=command.Key;
      if(command.Shortcut){Shortcut(i);continue;}
      link.Flash(i);
-     try{play(audio[i]);}
+     try{
+      var rendered=audio[i];play(rendered);
+      link.BeginPlayback(settings.SelectedSet,i,Wave.Duration(rendered));
+     }
      catch(Exception e){log("Pad playback: "+e.Message);}
     }
     break;

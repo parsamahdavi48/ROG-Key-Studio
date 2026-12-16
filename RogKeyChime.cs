@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 [assembly: System.Reflection.AssemblyProduct("ROG Key Studio")]
 [assembly: System.Reflection.AssemblyTitle("ROG Key Studio")]
 partial class RogKeyChime {
@@ -120,10 +120,23 @@ partial class RogKeyChime {
  [STAThread]
  static void Main(string[] args){
   bool first;
-  if(args.Length==0 || args[0]=="--show"){
+  if(args.Length==1 && args[0]=="--register-packs"){
+   try{PackShell.Register();}catch(Exception e){Log(e.Message);Environment.ExitCode=1;}
+   return;
+  }
+  string pack=args.Length==2 && args[0]=="--pack"?args[1]:args.Length==1 && SoundPack.IsPack(args[0])?args[0]:null;
+  if(pack!=null){
+   try{pack=Path.GetFullPath(pack);if(!PackShell.LocalPath(pack))throw new IOException("Copy this pack to a local folder first.");}
+   catch(Exception e){System.Windows.Forms.MessageBox.Show(e.Message,"Sound pack");return;}
+  }
+  if(args.Length==0 || args[0]=="--show" || pack!=null){
    using(var guard=new Mutex(true,@"Local\RogKeyChime_Watch_1837",out first))
    using(var show=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\RogKeyShow1837")){
-    if(!first){show.Set();return;}
+    if(!first){
+      if(pack!=null)try{PackShell.Inbox.Forward(pack);}catch(Exception e){System.Windows.Forms.MessageBox.Show(e.Message,"Open the pack from Studio");}
+     show.Set();return;
+    }
+    PackShell.Inbox.Start(pack);
     var monitor=new Thread(Watch){IsBackground=true};
     System.Windows.Forms.Application.EnableVisualStyles();
     System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
@@ -145,6 +158,7 @@ partial class RogKeyChime {
    using(var parent=Process.GetProcessById(int.Parse(args[2])))
    using(pads=new PadLink(parent.Id)){
     new Thread(delegate(){parent.WaitForExit();Environment.Exit(0);}){IsBackground=true}.Start();
+    Wave.Stopped=pads.EndPlayback;
     var sound=new PadListener(pads,message=>Log(message),Wave.Play);
     for(;;){
      pulse.Set();

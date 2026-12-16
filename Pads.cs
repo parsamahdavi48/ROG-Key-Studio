@@ -8,6 +8,8 @@ public enum PadMode { Off, Instant, Gestures }
 public enum VoiceMode { Single, Shuffle, Cycle }
 
 public sealed class PadSlot {
+ public int Tint=-1;
+ public string Artwork="";
  public int Volume=100;
  public VoiceMode Mode;
  public int SingleIndex;
@@ -26,7 +28,7 @@ public sealed class PadSlot {
   Volume=Math.Min(100,Math.Max(0,Volume));
  }
  public PadSlot Copy(){
-  return new PadSlot{Volume=Volume,Mode=Mode,SingleIndex=SingleIndex,Voices=Voices.Select(c=>c.Copy()).ToList()};
+  return new PadSlot{Tint=Tint,Artwork=Artwork,Volume=Volume,Mode=Mode,SingleIndex=SingleIndex,Voices=Voices.Select(c=>c.Copy()).ToList()};
  }
  public void Add(IEnumerable<Clip> clips){
   int first=Voices.Count;
@@ -48,6 +50,7 @@ public sealed class PadSlot {
 
 public sealed class PadSet {
  public string Name="My sounds";
+ public string Artwork="";
  public PadSlot[] Pads=Enumerable.Range(0,PadKeys.Count).Select(i=>new PadSlot()).ToArray();
 
  public void Normalize(){
@@ -58,7 +61,7 @@ public sealed class PadSet {
   }
  }
  public PadSet Copy(string name){
-  return new PadSet{Name=name,Pads=Pads.Select(p=>p.Copy()).ToArray()};
+  return new PadSet{Name=name,Artwork=Artwork,Pads=Pads.Select(p=>p.Copy()).ToArray()};
  }
  public void Swap(int from,int to){
   var tmp=Pads[from];Pads[from]=Pads[to];Pads[to]=tmp;

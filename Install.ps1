@@ -18,4 +18,6 @@ $link.IconLocation = "$exe,0"
 $link.Arguments = '--show'
 $link.WorkingDirectory = $dir
 $link.Save()
+$registration = Start-Process -FilePath $exe -ArgumentList '--register-packs' -WindowStyle Hidden -Wait -PassThru
+if ($registration.ExitCode) { Write-Warning 'Could not associate .rogpack files. Use Sound packs in Studio to import them.' }
 Start-Process -FilePath $exe -ArgumentList '--show'

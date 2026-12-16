@@ -23,6 +23,8 @@ public class BindingKey {
 }
 public class Settings {
  public bool Enabled=true;
+ public StudioTheme Theme;
+ public List<LibrarySound> Library=new List<LibrarySound>();
  public int MasterVolume=100;
  public bool TrimImports=true,MatchImports=true,FadeImports=true;
  public PadMode SamplePad;
@@ -164,7 +166,12 @@ public class Wave {
   }
  }
  static SoundPlayer player;
- public static void Stop(){lock(typeof(Wave))if(player!=null){player.Stop();player.Dispose();player=null;}}
+ public static Action Stopped;
+ public static int Duration(byte[] rendered){return (int)Math.Ceiling((rendered.Length-44)/88.2);}
+ public static void Stop(){lock(typeof(Wave)){
+  if(player!=null){player.Stop();player.Dispose();player=null;}
+  if(Stopped!=null)Stopped();
+ }}
  public void Play(Clip c,int volume,int master=100){Play(Render(c,volume,master));}
  public static void Play(byte[] rendered){
   lock(typeof(Wave)){Stop();player=new SoundPlayer(new MemoryStream(rendered));player.Load();player.Play();}

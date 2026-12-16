@@ -185,6 +185,7 @@ class Tests {
    }
    if(!Path.GetFileName(Settings.Dir.TrimEnd(Path.DirectorySeparatorChar)).StartsWith("RogKeyTests-"))throw new Exception("Run test.ps1 in an isolated directory.");
    TestGestures();TestKeys();TestSettings();TestSmartAudio();TestVoices();
+   LibraryTests.Run();
    Studio.TestPanel(false,args.Contains("--import"));
    PadListener.TestRouting(args.Contains("--hook"));
    if(args.Contains("--recovery"))RogKeyChime.TestRecovery();
@@ -250,6 +251,7 @@ partial class Studio {
     ui.Snapshot("Voices");
     Console.WriteLine("Passed: multi-file import through FFmpeg, editor playback modes, master and reorder");
    }
+   ui.TestLibrary(import);
    Console.WriteLine("Passed: editor, apply, tray set switch, draft preservation, pad feedback and return command");
   }
  }

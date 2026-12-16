@@ -50,22 +50,25 @@ partial class Studio:Form {
    return new Icon(stream,32,32);
  }
  public Studio(EventWaitHandle ev,PadLink link){
-  pads=link;
+  pads=link;Palette(s.Theme);Wave.Stopped=()=>previewId=-1;
   active=s.Enabled;request=ev;Text="ROG Key Studio";Icon=Logo();BackColor=bg;ForeColor=white;Font=F(10);
   AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(1112,680);StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
   var side=Add(this,new Panel{BackColor=rail},0,0,232,680);
   Add(side,new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom},17,24,37,37);
   L(side,"ROG KEY",62,18,164,31,16,white,true);L(side,"S T U D I O",64,48,150,18,8,red,true);
   state=L(side,"Connecting…",22,79,200,27,10,dim);
-  L(side,"GESTURES",22,117,190,22,9,dim,true);
-  L(side,"SOUNDBOARD",22,352,190,22,9,dim,true);
+  L(side,"GESTURES",22,105,190,22,9,dim,true);
+  L(side,"SOUNDBOARD",22,310,190,22,9,dim,true);
   for(int i=0;i<4;i++){
-   int j=i;tabs[i]=B(side,"",12,i==3?383:146+i*65,208,59,()=>{index=j;selected=0;Draw();});
+   int j=i;tabs[i]=B(side,"",12,i==3?337:131+i*58,208,53,()=>{index=j;libraryOpen=false;selected=0;Draw();});
    tabs[i].TextAlign=ContentAlignment.MiddleLeft;tabs[i].Padding=new Padding(10,0,0,0);
   }
-  L(side,"PREFERENCES",22,470,190,24,9,dim,true);
-  enabled=B(side,"",14,503,204,40,()=>{s.Enabled=!s.Enabled;Change();});
-  start=B(side,"",14,552,204,40,ToggleStart);
+  libraryTab=B(side,"Sound library",12,395,208,40,()=>{index=3;libraryOpen=true;Draw();});
+  libraryTab.TextAlign=ContentAlignment.MiddleLeft;libraryTab.Padding=new Padding(10,0,0,0);
+  L(side,"PREFERENCES",22,445,190,24,9,dim,true);
+  themeButton=B(side,"Theme      "+s.Theme+"   ▾",14,474,204,36,ThemeMenu);
+  enabled=B(side,"",14,516,204,36,()=>{s.Enabled=!s.Enabled;Change();});
+  start=B(side,"",14,558,204,36,ToggleStart);
   masterLabel=L(side,"",22,602,198,26,10,white,true);
   master=Add(side,new TrackBar{Maximum=100,LargeChange=5,TickStyle=TickStyle.None,BackColor=rail,AccessibleName="Master volume"},13,632,208,34);
   master.ValueChanged+=(o,e)=>{
@@ -92,8 +95,9 @@ partial class Studio:Form {
   SyncAudio();
   Add(this,new Panel{BackColor=tile},264,615,816,1);
   note=L(this,"",264,626,540,44,9,dim);
-  B(this,"Revert",842,628,92,40,()=>{s=Settings.Load();dirty=false;selected=0;SyncAudio();Draw();});
-  B(this,"Apply",946,628,134,40,Apply).BackColor=C(204,27,54);
+  B(this,"Revert",842,628,92,40,()=>{s=Settings.Load();dirty=false;selected=0;SyncAudio();RefreshTheme();});
+  applyButton=B(this,"Apply",946,628,134,40,Apply);Primary(applyButton);
+  EnableDrops(this);EnableDrops(body);
   var menu=new ContextMenuStrip();
   menu.Items.Add("Open ROG Key Studio",null,(o,e)=>Open());
   AddPadMenu(menu);
@@ -129,14 +133,14 @@ partial class Studio:Form {
    bool online=t.Contains("Connected")||t.Contains("Triggered");
 
    state.Text=!active?"●   Paused":online?"●   Connected":"●   Reconnecting";
-   state.ForeColor=active&&online?C(101,220,177):dim;
+   state.ForeColor=active&&online?positive:dim;
   }catch{}
  }
  public void Open(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Status();}
  protected override void Dispose(bool disposing){
   if(disposing && tray!=null){
    SystemEvents.PowerModeChanged-=PowerChanged;
-   tray.ContextMenuStrip.Dispose();tray.Dispose();padIcon.Dispose();padTips.Dispose();poll.Dispose();Wave.Stop();tray=null;
+   Wave.Stopped=null;tray.ContextMenuStrip.Dispose();tray.Dispose();padIcon.Dispose();padTips.Dispose();poll.Dispose();Wave.Stop();tray=null;
   }
   base.Dispose(disposing);
  }
@@ -164,14 +168,18 @@ partial class Studio:Form {
   }
   tabs[3].Text="Sample Pad\n"+PadModes[(int)s.SamplePad];
   for(int i=0;i<4;i++){
-   tabs[i].BackColor=index==i?C(68,32,45):rail;tabs[i].ForeColor=index==i?white:dim;
-   tabs[i].FlatAppearance.BorderSize=index==i?1:0;tabs[i].FlatAppearance.BorderColor=red;
+   bool chosen=index==i && !libraryOpen;
+   tabs[i].BackColor=chosen?highlight:rail;tabs[i].ForeColor=chosen?white:dim;
+   tabs[i].FlatAppearance.BorderSize=chosen?1:0;tabs[i].FlatAppearance.BorderColor=red;
   }
+  libraryTab.BackColor=libraryOpen?highlight:rail;libraryTab.ForeColor=libraryOpen?white:dim;
+  libraryTab.FlatAppearance.BorderSize=libraryOpen?1:0;libraryTab.FlatAppearance.BorderColor=red;
   enabled.Text="ROG key                  "+(s.Enabled?"ON":"OFF");enabled.ForeColor=s.Enabled?white:dim;
   start.Text="Start at sign-in       "+(File.Exists(startup)?"ON":"OFF");
   note.Text=dirty?"Unapplied changes":"Settings saved   ·   Close to keep running in tray";
   tip.Text=index==2?"Hold for 600 ms to trigger this action.":index==1?"Press twice within 300 ms. Single presses wait for the second tap.":s.Keys[1].Mode!=0?"Single presses wait 300 ms for a possible double press.":s.Keys[2].Mode!=0?"Plays on release so a long press can be detected.":"Triggers immediately when you press the key.";
-  if(IsPad)tip.Text=PadTip();
+  if(libraryOpen)tip.Text="Search or preview your sounds. Drag a sound onto any key to add a voice.";
+  else if(IsPad)tip.Text=PadTip();
   else if(s.SamplePad==PadMode.Instant || (index==0 && s.SamplePad==PadMode.Gestures))
    tip.Text="This action is saved. Turn off Sample Pad to use it with the ROG key.";
  }
@@ -185,8 +193,9 @@ partial class Studio:Form {
   if(!s.Enabled)StopSound();
  }
  void Draw(){
+  Catalog.RememberAssignments(s);
   Wave.Stop();padTips.RemoveAll();while(body.Controls.Count>0)body.Controls[0].Dispose();
-  title.Text=IsPad?"Sample Pad":names[index];RefreshLabels();
+  title.Text=libraryOpen?"Sound library":IsPad?"Sample Pad":names[index];RefreshLabels();
   int choice=IsPad?(int)s.SamplePad:key.Mode;
   for(int i=0;i<4;i++){
    kind[i].Visible=!IsPad || i<3;
@@ -194,7 +203,7 @@ partial class Studio:Form {
    kind[i].Text=IsPad?PadModes[i]:modes[i];
    int step=IsPad?276:206;
    kind[i].SetBounds(264+i*step,96,step-(IsPad?12:8),39);
-   kind[i].BackColor=choice==i?C(204,27,54):tile;kind[i].ForeColor=choice==i?white:dim;
+   kind[i].BackColor=choice==i?primary:tile;kind[i].ForeColor=choice==i?Color.White:dim;
   }
   if(IsPad){DrawPads();return;}
   if(key.Mode==0){
@@ -213,8 +222,8 @@ partial class Studio:Form {
   list.DrawMode=DrawMode.OwnerDrawFixed;list.ItemHeight=23;
   list.DrawItem+=(o,e)=>{
    if(e.Index<0)return;
-   bool highlight=(e.State&DrawItemState.Selected)!=0;
-   using(var paint=new SolidBrush(highlight?C(75,36,49):tile))e.Graphics.FillRectangle(paint,e.Bounds);
+   bool highlighted=(e.State&DrawItemState.Selected)!=0;
+   using(var paint=new SolidBrush(highlighted?highlight:tile))e.Graphics.FillRectangle(paint,e.Bounds);
    var area=e.Bounds;area.X+=8;area.Width-=12;
    TextRenderer.DrawText(e.Graphics,list.Items[e.Index].ToString(),list.Font,area,white,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
   };
@@ -235,10 +244,16 @@ partial class Studio:Form {
   get{return IsPad?Slot.Volume:key.Volume;}
   set{if(IsPad)Slot.Volume=value;else key.Volume=value;}
  }
+ int previewId=-1,previewStarted,previewDuration;
  void Preview(){
   pads.Stop.Set();
-  if(current==null)Wave.Play(Wave.Beep(s.MasterVolume));
-  else if(wave!=null)wave.Play(current,Volume,s.MasterVolume);
+  var clip=libraryOpen?Slot.Sound:current;
+  if(!libraryOpen && clip!=null && wave==null)return;
+  var data=clip==null?Wave.Beep(s.MasterVolume):(libraryOpen?new Wave(clip):wave).Render(clip,Volume,s.MasterVolume);
+  Wave.Play(data);
+  if(IsPad){
+   previewId=padIndex;previewStarted=Environment.TickCount;previewDuration=Wave.Duration(data);
+  }
  }
  void Editor(Control host,bool compact){
   int w=host.Width,top=compact?120:129,h=compact?59:108;
@@ -251,7 +266,7 @@ partial class Studio:Form {
   }
   graph.Paint+=(o,e)=>{
    int left=(int)((long)current.Start*w/len),right=current.End==0?w:(int)((long)current.End*w/len);
-   using(var fill=new SolidBrush(C(55,29,41)))using(var on=new Pen(red))using(var off=new Pen(dim)){
+   using(var fill=new SolidBrush(highlight))using(var on=new Pen(red))using(var off=new Pen(dim)){
     e.Graphics.FillRectangle(fill,left,0,right-left,h);
     for(int x=0;x<peaks.Length*2;x+=2){
      int height=1+peaks[x/2]*(h/2-6)/peak;
@@ -308,10 +323,7 @@ partial class Studio:Form {
    if(d.ShowDialog(this)==DialogResult.OK)ImportFiles(d.FileNames,replace);
   }
  }
- void ImportFiles(string[] files,bool replace=false){
-   if(files.Length==0 || (replace && files.Length!=1))throw new Exception("Choose one replacement sound.");
-   var destination=IsPad?Slot:null;
-   int replaceIndex=voiceIndex;
+ static string ConverterPath(){
    string config=Settings.Dir+"converter.txt";
    string ff=File.Exists(config)?File.ReadAllText(config).Trim():"";
    if(!File.Exists(ff))ff=(Environment.GetEnvironmentVariable("PATH")??"").Split(';')
@@ -319,30 +331,64 @@ partial class Studio:Form {
     .Select(folder=>Path.Combine(folder.Trim('"'),"ffmpeg.exe")).FirstOrDefault(File.Exists);
    if(!File.Exists(ff))ff=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"Microsoft\WinGet\Links\ffmpeg.exe");
    if(!File.Exists(ff))throw new Exception("FFmpeg is missing. Restore its path in converter.txt.");
-   note.Text="Importing audio…";Enabled=false;UseWaitCursor=true;
-   var job=new System.ComponentModel.BackgroundWorker();
-   var clips=new List<Clip>();
-   job.DoWork+=(o,e)=>{
-    Directory.CreateDirectory(Settings.Dir+"Sounds");
-    foreach(var file in files){
-     var clip=new Clip{Title=Path.GetFileNameWithoutExtension(file),FileName=@"Sounds\"+Guid.NewGuid().ToString("N")+".wav"};
-     string dest=Settings.Dir+clip.FileName;
-     using(var p=Process.Start(new ProcessStartInfo(ff,"-nostdin -loglevel error -protocol_whitelist file -i \""+file+"\" -vn -map_metadata -1 -ac 1 -ar 44100 -c:a pcm_s16le \""+dest+"\""){UseShellExecute=false,CreateNoWindow=true})){
-      if(!p.WaitForExit(60000)){p.Kill();throw new Exception("Audio conversion timed out.");}
-      if(p.ExitCode!=0)throw new Exception("Unable to import "+clip.Title+".");
-     }
-     new Wave(clip).PrepareImport(clip,s);clips.Add(clip);
-    }
-   };
-   job.RunWorkerCompleted+=(o,e)=>{
-    Enabled=true;UseWaitCursor=false;RefreshLabels();
-    if(e.Error!=null){MessageBox.Show(this,e.Error.Message,"Audio import");return;}
-    if(destination!=null){
+   return ff;
+ }
+ void ImportFiles(string[] files,bool replace=false,string folderName=null,bool libraryOnly=false){
+   if(files.Length==0 || (replace && files.Length!=1))throw new Exception("Choose one replacement sound.");
+   var destination=IsPad?Slot:null;
+   var gesture=IsPad?null:key;
+   int replaceIndex=voiceIndex;
+   string ff=ConverterPath();
+   RunFileJob("Importing audio…","Audio import",()=>ConvertAudio(ff,files),clips=>{
+    Catalog.Remember(s,clips);
+    if(folderName!=null){
+     Catalog.Fill(s,clips,folderName);index=3;libraryOpen=false;padIndex=7;voiceIndex=0;
+    }else if(libraryOnly){
+     libraryOpen=true;index=3;query="";filterCategory=null;onlyFavorites=false;focusedSound=clips[0].FileName;
+    }else if(destination!=null){
      if(replace){destination.Voices[replaceIndex]=clips[0];voiceIndex=replaceIndex;}
      else{voiceIndex=destination.Voices.Count;destination.Add(clips);}
     }
-    else if(key.Mode==2){selected=key.Items.Count;key.Items.AddRange(clips);}else key.Single=clips[0];
+    else if(gesture.Mode==2){selected=gesture.Items.Count;gesture.Items.AddRange(clips);}else gesture.Single=clips[0];
     Change();Draw();
-   };job.RunWorkerAsync();
+   });
+ }
+ List<Clip> ConvertAudio(string ff,string[] files){
+  Directory.CreateDirectory(Settings.Dir+"Sounds");
+  var clips=new List<Clip>();
+  try{
+   foreach(var file in files){
+    var clip=new Clip{Title=Path.GetFileNameWithoutExtension(file),FileName=@"Sounds\"+Guid.NewGuid().ToString("N")+".wav"};
+    string dest=Settings.Dir+clip.FileName;
+    using(File.Open(dest,FileMode.CreateNew,FileAccess.Write)){}
+    clips.Add(clip);
+    using(var p=Process.Start(new ProcessStartInfo(ff,"-nostdin -y -loglevel error -protocol_whitelist file -i \""+file+"\" -vn -map_metadata -1 -ac 1 -ar 44100 -c:a pcm_s16le \""+dest+"\""){UseShellExecute=false,CreateNoWindow=true})){
+     if(!p.WaitForExit(60000)){p.Kill();p.WaitForExit();throw new Exception("Audio conversion timed out.");}
+     if(p.ExitCode!=0)throw new Exception("Unable to import "+clip.Title+".");
+    }
+    new Wave(clip).PrepareImport(clip,s);
+   }
+   return clips;
+  }catch{
+   foreach(var clip in clips)try{File.Delete(Settings.Dir+clip.FileName);}catch(IOException){}catch(UnauthorizedAccessException){}
+   throw;
+  }
+ }
+ // Route completions to this window even when no synchronization context
+ // was installed by the caller (for example, during a drag and drop).
+ void RunFileJob<T>(string message,string caption,Func<T> work,Action<T> complete){
+  if(!Enabled)return;
+  Enabled=false;UseWaitCursor=true;note.Text=message;
+  ThreadPool.QueueUserWorkItem(delegate{
+   T result=default(T);Exception error=null;
+   try{result=work();}catch(Exception e){error=e;}
+   try{
+    BeginInvoke(new Action(()=>{
+     Enabled=true;UseWaitCursor=false;RefreshLabels();
+     if(error!=null){MessageBox.Show(this,error.GetBaseException().Message,caption,MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+     Safe(()=>complete(result));
+    }));
+   }catch(InvalidOperationException){if(!IsDisposed && !Disposing)throw;}
+  });
  }
 }
